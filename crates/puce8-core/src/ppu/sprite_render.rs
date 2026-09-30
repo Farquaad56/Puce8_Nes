@@ -95,20 +95,20 @@ pub fn load_pattern(byte: u8, attr: u8) -> u8 {
 
 impl Ppu {
     /// Fetchs des sprites (E21a2), appele par `tick` apres `sprite_eval_dot`.
-    /// Lignes 0-239 et 261, rendu actif, points 257-320 : 8 emplacements x 8 points.
+    /// Lignes 0-239 et pre-render, rendu actif, points 257-320 : 8 emplacements x 8 points.
     /// Point k (1-8) de l'emplacement i : 1 et 3 = lectures NT "poubelle", 5 = motif bas, 7 = motif haut.
     /// Emplacement vide : tuile $FF quand meme lue (donnees ignorees) ; ces acces comptent pour le MMC3.
-    /// Ligne 261 : aucun sprite pour la ligne 0 (count = 0).
+    /// Ligne pre-render : aucun sprite pour la ligne 0 (count = 0).
     pub(super) fn sprite_fetch_dot(&mut self, mapper: &mut dyn Mapper) {
         let (line, dot) = (self.line, self.point);
         if self.regs.mask & 0x18 == 0
-            || !(line <= 239 || line == 261)
+            || !(line <= 239 || line == self.pre_render_line)
             || !(257..=320).contains(&dot)
         {
             return;
         }
         let i = usize::from((dot - 257) / 8);
-        let found = if line == 261 {
+        let found = if line == self.pre_render_line {
             0
         } else {
             self.sprite_eval.found
@@ -140,7 +140,7 @@ impl Ppu {
                 slot.pat_hi = load_pattern(b, attr);
                 slot.attr = attr;
                 slot.x = x;
-                slot.is_sprite0 = i == 0 && line != 261 && self.sprite_eval.sprite0_in_range;
+                slot.is_sprite0 = i == 0 && line != self.pre_render_line && self.sprite_eval.sprite0_in_range;
             }
             _ => {}
         }

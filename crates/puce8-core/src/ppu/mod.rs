@@ -1,4 +1,4 @@
-//! PPU minimale : geometrie 341 x 262, VBlank en (241, 1) (E13a), registres loopy (E15a).
+//! PPU minimale : geometrie 341 x `lines` (NTSC 262 / PAL 312), VBlank en (241, 1) (E13a), registres loopy (E15a).
 //! E15b : memoire PPU (tables de motifs, CIRAM, palette) et $2007.
 //! E16a : OAM ($2003/$2004).
 //! E17a : courses VBlank a la lecture $2002 (suppression du drapeau ou de la NMI).
@@ -17,15 +17,15 @@ pub mod sprites;
 use crate::mapper::{Mapper, Mirroring};
 use registers::Registers;
 
-/// PPU : 341 points (0-340) x 262 lignes (0-261) par image.
+/// PPU : 341 points (0-340) x `lines` lignes par image (262 NTSC / 312 PAL).
 pub struct Ppu {
-    /// Ligne courante (0-261).
+    /// Ligne courante (0 a pre_render_line).
     pub line: u16,
     /// Point courant dans la ligne (0-340).
     pub point: u16,
     /// Image en cours ; 0 = pair. Le drapeau pair/impair bascule a chaque image.
     pub frame: u64,
-    /// VBlank : 1 de (241, 1) a (261, 1).
+    /// VBlank : 1 de (241, 1) a (pre_render_line, 1).
     pub vblank: bool,
     /// true si $2002 lu en (241, 0) : le drapeau VBlank ne sera pas mis a 1 cette image.
     pub suppress_vbl: bool,
@@ -45,7 +45,7 @@ pub struct Ppu {
     pub oam: [u8; 256],
     /// Evaluation des sprites de la ligne suivante (E20a).
     pub sprite_eval: sprites::SpriteEval,
-    /// Drapeau d'overflow des sprites ($2002 bit 5), remis a 0 en (261, 1) (E20b2).
+    /// Drapeau d'overflow des sprites ($2002 bit 5), remis a 0 en (pre_render_line, 1) (E20b2).
     pub sprite_overflow: bool,
     /// Latch du numero de tuile charge en phase 1 (E18b) ; alimente les adresses motif.
     pub nt_latch: u8,
@@ -61,12 +61,18 @@ pub struct Ppu {
     pub framebuffer: Vec<u16>,
     /// Sprites de la ligne a afficher, charges aux points 257-320 de la ligne precedente (E21a2).
     pub sprite_line: sprite_render::SpriteLine,
-    /// Sprite 0 hit ($2002 bit 6), remis a 0 en (261, 1) (E21c1).
+    /// Sprite 0 hit ($2002 bit 6), remis a 0 en (pre_render_line, 1) (E21c1).
     pub sprite0_hit: bool,
     /// Open bus PPU avec decroissance (E22a2).
     pub open_bus: open_bus::DecayLatch,
-    /// E29a4 : apres un reset, $2000/$2001/$2005/$2006 ignores jusqu'en (261, 1).
+    /// E29a4 : apres un reset, $2000/$2001/$2005/$2006 ignores jusqu'a la fin du 1er VBlank.
     pub reset_ignore: bool,
+    /// Ligne pre-render (la derniere de l'image) : 261 NTSC, 311 PAL.
+    pub pre_render_line: u16,
+    /// Nombre de lignes par image : 262 NTSC, 312 PAL.
+    pub lines: u16,
+    /// Saut du point impair a la fin d'une image impaire (NTSC uniquement).
+    pub odd_skip: bool,
 }
 
 impl Default for Ppu {
@@ -103,14 +109,17 @@ impl Ppu {
             sprite0_hit: false,
             open_bus: open_bus::DecayLatch::default(),
             reset_ignore: false,
+            pre_render_line: 261,
+            lines: 262,
+            odd_skip: true, // NTSC raccourcit l'image impaire ; PAL non (Eopt2c)
         }
     }
 
-    /// Avance d'un point. Apres la ligne 261 : retour a la ligne 0 et `frame += 1`.
+    /// Avance d'un point. Apres la ligne pre-render : retour a la ligne 0 et `frame += 1`.
     pub fn tick(&mut self, mapper: &mut dyn Mapper) {
         let (line, point) = (self.line, self.point);
-        // Image impaire avec rendu actif : on saute de (261, 339) a (0, 0).
-        let fin_image = line == 261 && (point == 340 || self.fin_image_impaire());
+        // Image impaire avec rendu actif (NTSC only) : on saute de (pre_render_line, 339) a (0, 0).
+        let fin_image = line == self.pre_render_line && (point == 340 || (self.odd_skip && self.fin_image_impaire()));
         if fin_image {
             self.line = 0;
             self.point = 0;
@@ -128,8 +137,8 @@ impl Ppu {
                     self.vblank = true; // VBlank = 1 en (241, 1), sauf si $2002 lu en (241, 0)
                 }
             }
-            (261, 1) => {
-                self.vblank = false; // VBlank = 0 en (261, 1)
+            (_, 1) if self.line == self.pre_render_line => {
+                self.vblank = false; // VBlank = 0 en (pre_render_line, 1)
                 self.suppress_vbl = false; // suppression limitee a l'image courante
                 self.nmi_suppressed = false; // fin du VBlank : nmi_line() redevient normale
                 self.sprite_overflow = false; // E20b2 : overflow remis a 0
@@ -145,9 +154,9 @@ impl Ppu {
     }
 
     /// Fetchs de fond au point pres (E18b) : declenches si le rendu est actif
-    /// (`mask & 0x18 != 0`) sur les lignes visibles (0-239) et pre-render (261).
+    /// (`mask & 0x18 != 0`) sur les lignes visibles (0-239) et pre-render.
     fn bg_fetch(&mut self, mapper: &mut dyn Mapper) {
-        if self.regs.mask & 0x18 == 0 || !(self.line <= 239 || self.line == 261) {
+        if self.regs.mask & 0x18 == 0 || !(self.line <= 239 || self.line == self.pre_render_line) {
             return; // rendu inactive ou ligne inactive -> aucun acces memoire PPU
         }
         let line = self.line;
@@ -195,7 +204,7 @@ impl Ppu {
             257 => {
                 self.regs.v = background::copy_x(v, self.regs.t); // defilement horizontal
             }
-            280..=304 if line == 261 => {
+            280..=304 if line == self.pre_render_line => {
                 self.regs.v = background::copy_y(v, self.regs.t); // pre-render : defilement vertical
             }
             337 | 339 => {
@@ -419,7 +428,7 @@ impl Ppu {
     }
 
     /// Reset a chaud (E29a4) : ctrl = mask = 0, w = 0, x = 0, buffer de lecture = 0 ;
-    /// $2000/$2001/$2005/$2006 ignores jusqu'a la fin du 1er VBlank (261, 1).
+    /// $2000/$2001/$2005/$2006 ignores jusqu'a la fin du 1er VBlank.
     /// VBlank, OAM, palette et VRAM sont conserves.
     pub fn reset(&mut self) {
         self.regs.ctrl = 0;

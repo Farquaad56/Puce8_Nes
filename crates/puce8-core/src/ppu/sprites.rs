@@ -174,10 +174,10 @@ impl Ppu {
             let height = self.sprite_height();
             self.sprite_eval.step(dot, &self.oam, line, height);
             if self.sprite_eval.overflow {
-                self.sprite_overflow = true; // E20b2 : reste pose jusqu'en (261, 1)
+                self.sprite_overflow = true; // E20b2 : reste pose jusqu'en (pre_render_line, 1)
             }
         }
-        if (line <= 239 || line == 261) && (257..=320).contains(&dot) {
+        if (line <= 239 || line == self.pre_render_line) && (257..=320).contains(&dot) {
             self.regs.oam_addr = 0;
         }
     }
@@ -192,10 +192,10 @@ impl Ppu {
         // E21c1 : bit 6
     }
 
-    /// Vrai si l'OAM est occupee par le rendu (E20b3) : rendu actif, lignes 0-239 et 261.
+    /// Vrai si l'OAM est occupee par le rendu (E20b3) : rendu actif, lignes 0-239 et pre-render.
     /// Une ecriture `$2004` n'ecrit alors rien et fait seulement `oam_addr += 4`.
     pub(super) fn oam_busy(&self) -> bool {
-        self.regs.mask & 0x18 != 0 && (self.line <= 239 || self.line == 261)
+        self.regs.mask & 0x18 != 0 && (self.line <= 239 || self.line == self.pre_render_line)
     }
 
     /// Lecture `$2004` pendant l'evaluation (lignes 0-239, points 65-256, rendu actif) :

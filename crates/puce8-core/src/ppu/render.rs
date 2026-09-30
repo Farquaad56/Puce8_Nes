@@ -13,7 +13,7 @@ impl Ppu {
     /// 2) pixel (lignes 0-239, points 1-256).
     pub(super) fn render_dot(&mut self) {
         let (line, dot) = (self.line, self.point);
-        if self.rendu_actif() && (line <= 239 || line == 261) {
+        if self.rendu_actif() && (line <= 239 || line == self.pre_render_line) {
             let (lo, hi, at) = (self.pat_lo_latch, self.pat_hi_latch, self.at_latch);
             self.bg.step(dot, lo, hi, at);
         }
@@ -79,11 +79,11 @@ impl Ppu {
     }
 
     /// Increment de `v` apres un acces `$2007` (E22b1).
-    /// Pendant le rendu (rendu actif, lignes 0-239 et 261) : `inc_coarse_x` ET `inc_y` en meme temps
+    /// Pendant le rendu (rendu actif, lignes 0-239 et pre-render) : `inc_coarse_x` ET `inc_y` en meme temps
     /// (le +1/+32 normal n'a pas lieu). Sinon : +1, ou +32 si `ctrl & 0x04`.
     /// SIMPLIFICATION: l'ecriture va quand meme a l'adresse `v` (revu en E36 si une ROM le demande).
     pub(super) fn incr_v_2007(&mut self) {
-        if self.rendu_actif() && (self.line <= 239 || self.line == 261) {
+        if self.rendu_actif() && (self.line <= 239 || self.line == self.pre_render_line) {
             let v = super::background::inc_coarse_x(self.regs.v);
             self.regs.v = super::background::inc_y(v);
         } else {
