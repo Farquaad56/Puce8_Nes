@@ -8,7 +8,7 @@ use crate::cpu::CpuBus;
 use crate::dma::{DmcDma, OamDma, GET_PARITY};
 use crate::mapper::{create_mapper, Mapper, Mirroring};
 use crate::ppu::Ppu;
-use crate::region::TvSystem;
+use crate::region::{Region, TvSystem};
 
 /// Bus CPU vu par le 6502 : RAM + cartouche + open bus.
 pub struct Bus {
@@ -36,10 +36,15 @@ pub struct Bus {
 
 impl Bus {
     pub fn new(mapper: Box<dyn Mapper>) -> Self {
+        Bus::build(mapper, Region::Ntsc)
+    }
+
+    /// Construit un bus dont le PPU est dans la region `region` (Eopt2d).
+    fn build(mapper: Box<dyn Mapper>, region: Region) -> Self {
         Bus {
             ram: [0u8; 0x800],
             mapper,
-            ppu: Ppu::new(),
+            ppu: Ppu::with_region(region),
             open_bus: 0,
             cpu_cycles: 0,
             dma: OamDma::Idle,
@@ -145,10 +150,16 @@ impl Bus {
         };
     }
 
-    /// Construit un bus a partir d'une cartouche (E13b).
+    /// Construit un bus a partir d'une cartouche (E13b) ; le PPU prend la region de l'en-tete (Eopt2d).
     pub fn with_ppu(cart: Cartridge) -> Result<Self, RomError> {
+        let tv = cart.tv_system; // Copie avant create_mapper consomme la cartouche
+        Bus::with_ppu_region(cart, tv.region())
+    }
+
+    /// Construit un bus a partir d'une cartouche en forcant la region du PPU (Eopt2e).
+    pub fn with_ppu_region(cart: Cartridge, region: Region) -> Result<Self, RomError> {
         let mapper = create_mapper(cart)?;
-        Ok(Bus::new(mapper))
+        Ok(Bus::build(mapper, region))
     }
 
     /// Helper de test : NROM synthetique (mapper 0) dont la PRG-ROM est `prg`.
@@ -305,6 +316,36 @@ mod tests {
         let mut bus = Bus::for_test_with_prg(&[0xA9]);
         bus.write(0x0000, 0x77);
         assert_eq!(bus.read(0x5000), 0x77); // rien de branche -> open bus
+    }
+
+    // ---------- Eopt2d : le PPU prend la region de l'en-tete de la cartouche ----------
+
+    /// ROM iNES minimale (1 bank PRG) dont on force l'octet 9 bit 0 = PAL.
+    fn rom_ines_pal() -> Vec<u8> {
+        let mut rom = vec![b'N', b'E', b'S', 0x1A, 0x01, 0x00, 0x00, 0x00]; // octets 0-7 propres
+        rom.extend_from_slice(&[0; 8]); // octets 8-15 propres
+        rom[9] = 0x01; // iNES : PAL (octet 9 bit 0)
+        rom.extend(vec![0xEA; 16384]); // PRG-ROM remplie de NOP
+        rom
+    }
+
+    #[test]
+    fn with_ppu_region_pal() {
+        let cart = Cartridge::from_bytes(&rom_ines_pal()).unwrap();
+        assert_eq!(cart.tv_system, TvSystem::Pal);
+        let bus = Bus::with_ppu(cart).unwrap();
+        assert_eq!(bus.ppu.pre_render_line, 311); // PPU en region PAL
+    }
+
+    #[test]
+    fn with_ppu_region_ntsc() {
+        let mut rom = vec![b'N', b'E', b'S', 0x1A, 0x01, 0x00, 0x00, 0x00]; // iNES propre : pas de flag PAL
+        rom.extend_from_slice(&[0; 8]);
+        rom.extend(vec![0xEA; 16384]);
+        let cart = Cartridge::from_bytes(&rom).unwrap();
+        assert_ne!(cart.tv_system, TvSystem::Pal);
+        let bus = Bus::with_ppu(cart).unwrap();
+        assert_eq!(bus.ppu.pre_render_line, 261); // PPU en region NTSC (defaut)
     }
 
     #[test]

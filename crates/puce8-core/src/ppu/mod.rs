@@ -15,6 +15,7 @@ pub mod sprite_render;
 pub mod sprites;
 
 use crate::mapper::{Mapper, Mirroring};
+use crate::region::Region;
 use registers::Registers;
 
 /// PPU : 341 points (0-340) x `lines` lignes par image (262 NTSC / 312 PAL).
@@ -82,8 +83,13 @@ impl Default for Ppu {
 }
 
 impl Ppu {
-    /// Mise sous tension : (0, 0), image 0 (pair).
+    /// Mise sous tension : (0, 0), image 0 (pair), region NTSC par defaut.
     pub fn new() -> Self {
+        Self::with_region(Region::Ntsc)
+    }
+
+    /// Mise sous tension dans la region donnee : (0, 0), image 0 (pair).
+    pub fn with_region(region: Region) -> Self {
         Ppu {
             line: 0,
             point: 0,
@@ -109,9 +115,9 @@ impl Ppu {
             sprite0_hit: false,
             open_bus: open_bus::DecayLatch::default(),
             reset_ignore: false,
-            pre_render_line: 261,
-            lines: 262,
-            odd_skip: true, // NTSC raccourcit l'image impaire ; PAL non (Eopt2c)
+            pre_render_line: region.pre_render_line() as u16,
+            lines: region.scanlines() as u16,
+            odd_skip: region.odd_frame_skip(),
         }
     }
 
@@ -667,6 +673,73 @@ mod tests {
         assert!(!ppu.nmi_line()); // $2000 = 0
         ppu.cpu_write_register(0x2000, 0x80, &mut (*bus.mapper)); // front montant du bit 7
         assert!(ppu.nmi_line()); // VBlank + bit 7 -> NMI (front)
+    }
+
+    // ---------- Eopt2c : region PAL (312 lignes, pre-render en 311, pas de saut impair) ----------
+
+    #[test]
+    fn pal_geometrie() {
+        let ppu = Ppu::with_region(Region::Pal);
+        assert_eq!(ppu.pre_render_line, 311);
+        assert_eq!(ppu.lines, 312);
+        assert!(!ppu.odd_skip); // pas de saut du point impair en PAL
+    }
+
+    #[test]
+    fn pal_image_complete() {
+        let mut bus = Bus::for_test_with_prg(&[0xA9]);
+        let mut ppu = Ppu::with_region(Region::Pal);
+        for _ in 0..341 * 312 { // une image PAL : 341 x 312 points, impaire non raccourcie
+            ppu.tick(&mut (*bus.mapper));
+        }
+        assert_eq!(ppu.position(), (0, 0));
+        assert_eq!(ppu.frame, 1);
+        for _ in 0..341 * 312 { // image impaire : pas de saut du point impair -> meme longueur
+            ppu.tick(&mut (*bus.mapper));
+        }
+        assert_eq!(ppu.position(), (0, 0));
+        assert_eq!(ppu.frame, 2);
+    }
+
+    #[test]
+    fn pal_vblank() {
+        let mut bus = Bus::for_test_with_prg(&[0xA9]);
+        let mut ppu = Ppu::with_region(Region::Pal);
+        tick_to(&mut ppu, &mut bus, (241, 0));
+        assert!(!ppu.vblank); // encore 0 en (241, 0)
+        ppu.tick(&mut (*bus.mapper)); // -> (241, 1) : pose comme NTSC
+        assert!(ppu.vblank);
+        tick_to(&mut ppu, &mut bus, (311, 0));
+        assert!(ppu.vblank); // toujours pose avant la fin du VBlank
+        ppu.tick(&mut (*bus.mapper)); // -> (311, 1) : VBlank = 0
+        assert!(!ppu.vblank);
+    }
+
+    #[test]
+    fn pal_frame_complete_once() {
+        let mut bus = Bus::for_test_with_prg(&[0xA9]);
+        let mut ppu = Ppu::with_region(Region::Pal);
+        tick_to(&mut ppu, &mut bus, (241, 1)); // VBlank pose
+        assert!(ppu.take_frame_complete()); // vrai une seule fois par image
+        assert!(!ppu.take_frame_complete());
+    }
+
+    #[test]
+    fn pal_sprite_flags_efface_311() {
+        let mut bus = Bus::for_test_with_prg(&[0xA9]);
+        let mut ppu = Ppu::with_region(Region::Pal);
+        ppu.sprite_overflow = true;
+        ppu.sprite0_hit = true;
+        ppu.line = 310;
+        ppu.point = 340;
+        assert!(ppu.sprite_overflow); // toujours pose avant la fin du VBlank
+        assert!(ppu.sprite0_hit);
+        ppu.tick(&mut (*bus.mapper)); // -> (311, 0) : toujours pose
+        assert!(ppu.sprite_overflow);
+        assert!(ppu.sprite0_hit);
+        ppu.tick(&mut (*bus.mapper)); // -> (311, 1) : efface
+        assert!(!ppu.sprite_overflow);
+        assert!(!ppu.sprite0_hit);
     }
 
     #[test]

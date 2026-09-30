@@ -5,6 +5,7 @@ use crate::cartridge::{Cartridge, RomError};
 use crate::cpu::Cpu;
 use crate::cpu::CpuBus;
 use crate::dma::OamDma;
+use crate::region::Region;
 
 /// Points PPU par cycle CPU (NTSC).
 pub const PPU_DOTS_PER_CPU: u32 = 3;
@@ -20,10 +21,16 @@ pub struct Nes {
 impl Nes {
     /// Construit une machine a partir d'un fichier ROM iNES.
     pub fn from_rom(bytes: &[u8]) -> Result<Nes, RomError> {
+        Self::from_rom_region(bytes, None)
+    }
+
+    /// Construit une machine en forcant la region d'emulation (Eopt2e). `None` = region de l'en-tete.
+    pub fn from_rom_region(bytes: &[u8], force: Option<Region>) -> Result<Nes, RomError> {
         let cart = Cartridge::from_bytes(bytes)?;
+        let region = force.unwrap_or_else(|| cart.tv_system.region());
         Ok(Nes {
             cpu: Cpu::new(),
-            bus: Bus::with_ppu(cart)?,
+            bus: Bus::with_ppu_region(cart, region)?,
         })
     }
 
