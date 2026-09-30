@@ -595,6 +595,85 @@ protocole = "blargg6000"
 phase = "apu"
 etape = "E35"
 
+# Eopt2e : pal_apu_tests (protocole blarggF8, region PAL forcee)
+
+[[rom]]
+chemin = "pal_apu_tests/01.len_ctr.nes"
+protocole = "blarggF8"
+phase = "apu"
+etape = "E37"
+region = "pal"
+
+[[rom]]
+chemin = "pal_apu_tests/02.len_table.nes"
+protocole = "blarggF8"
+phase = "apu"
+etape = "E37"
+region = "pal"
+
+[[rom]]
+chemin = "pal_apu_tests/03.irq_flag.nes"
+protocole = "blarggF8"
+phase = "apu"
+etape = "E37"
+region = "pal"
+
+[[rom]]
+chemin = "pal_apu_tests/04.clock_jitter.nes"
+protocole = "blarggF8"
+phase = "apu"
+etape = "E37"
+region = "pal"
+attendu = "echec"
+
+[[rom]]
+chemin = "pal_apu_tests/05.len_timing_mode0.nes"
+protocole = "blarggF8"
+phase = "apu"
+etape = "E37"
+region = "pal"
+attendu = "echec"
+
+[[rom]]
+chemin = "pal_apu_tests/06.len_timing_mode1.nes"
+protocole = "blarggF8"
+phase = "apu"
+etape = "E37"
+region = "pal"
+attendu = "echec"
+
+[[rom]]
+chemin = "pal_apu_tests/07.irq_flag_timing.nes"
+protocole = "blarggF8"
+phase = "apu"
+etape = "E37"
+region = "pal"
+attendu = "echec"
+
+[[rom]]
+chemin = "pal_apu_tests/08.irq_timing.nes"
+protocole = "blarggF8"
+phase = "apu"
+etape = "E37"
+region = "pal"
+attendu = "echec"
+
+[[rom]]
+chemin = "pal_apu_tests/10.len_halt_timing.nes"
+protocole = "blarggF8"
+phase = "apu"
+etape = "E37"
+region = "pal"
+attendu = "echec"
+
+[[rom]]
+chemin = "pal_apu_tests/11.len_reload_timing.nes"
+protocole = "blarggF8"
+phase = "apu"
+etape = "E37"
+region = "pal"
+attendu = "echec"
+
 [[rom]]
 chemin = "sprdma_and_dmc_dma/sprdma_and_dmc_dma.nes"
 protocole = "image"

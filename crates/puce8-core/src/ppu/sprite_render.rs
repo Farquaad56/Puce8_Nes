@@ -140,7 +140,8 @@ impl Ppu {
                 slot.pat_hi = load_pattern(b, attr);
                 slot.attr = attr;
                 slot.x = x;
-                slot.is_sprite0 = i == 0 && line != self.pre_render_line && self.sprite_eval.sprite0_in_range;
+                slot.is_sprite0 =
+                    i == 0 && line != self.pre_render_line && self.sprite_eval.sprite0_in_range;
             }
             _ => {}
         }

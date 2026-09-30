@@ -278,6 +278,7 @@ fn do_blarggf8(args: &[String]) {
 
     let rest = &args[3..];
     let mut frames: u32 = 60;
+    let mut force_region: Option<puce8_core::region::Region> = None;
     let mut i = 0;
     while i < rest.len() {
         match rest[i].as_str() {
@@ -287,12 +288,20 @@ fn do_blarggf8(args: &[String]) {
                     .unwrap_or_else(|_| die(2, "bad --frames"));
                 i += 1;
             }
+            "--region" => {
+                let v = parse_next(rest, i);
+                force_region = Some(match v.as_str() {
+                    "pal" => puce8_core::region::Region::Pal,
+                    _ => puce8_core::region::Region::Ntsc,
+                });
+                i += 1;
+            }
             _ => die(2, &format!("unknown flag: {}", rest[i])),
         }
         i += 1;
     }
 
-    let mut nes = puce8_core::nes::Nes::from_rom(&bytes).expect("valid ROM");
+    let mut nes = puce8_core::nes::Nes::from_rom_region(&bytes, force_region).expect("valid ROM");
     // Adresse par defaut $F8 ; la suite utilise le champ `result_addr` du catalogue.
     let r = harness::run_blargg_f8(&mut nes, frames, 0xF8);
     println!("{}", serde_json::to_string(&r).unwrap());

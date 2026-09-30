@@ -30,6 +30,9 @@ struct RomEntry {
     /// Script d'entrees de la manette 1 (E24b4), meme syntaxe que `run --input`.
     #[serde(default)]
     entrees: Option<String>,
+    /// Region forcee pour l'emulation (Eopt2e) : "pal" ou "ntsc". Absent = region de l'en-tete.
+    #[serde(default)]
+    region: Option<String>,
 }
 
 #[derive(Debug)]
@@ -75,7 +78,14 @@ fn run_entry(entry: &RomEntry, roms_dir: &Path) -> SuiteResult {
         }
     };
 
-    let mut nes = match Nes::from_rom(&bytes) {
+    // Eopt2e : region forcee via le champ `region` du catalogue (absent = en-tete).
+    let force_region = match entry.region.as_deref() {
+        Some("pal") => Some(puce8_core::region::Region::Pal),
+        Some("ntsc") => Some(puce8_core::region::Region::Ntsc),
+        _ => None,
+    };
+
+    let mut nes = match Nes::from_rom_region(&bytes, force_region) {
         Ok(n) => n,
         Err(e) => {
             return SuiteResult {

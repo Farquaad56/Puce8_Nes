@@ -125,7 +125,8 @@ impl Ppu {
     pub fn tick(&mut self, mapper: &mut dyn Mapper) {
         let (line, point) = (self.line, self.point);
         // Image impaire avec rendu actif (NTSC only) : on saute de (pre_render_line, 339) a (0, 0).
-        let fin_image = line == self.pre_render_line && (point == 340 || (self.odd_skip && self.fin_image_impaire()));
+        let fin_image = line == self.pre_render_line
+            && (point == 340 || (self.odd_skip && self.fin_image_impaire()));
         if fin_image {
             self.line = 0;
             self.point = 0;
@@ -689,12 +690,14 @@ mod tests {
     fn pal_image_complete() {
         let mut bus = Bus::for_test_with_prg(&[0xA9]);
         let mut ppu = Ppu::with_region(Region::Pal);
-        for _ in 0..341 * 312 { // une image PAL : 341 x 312 points, impaire non raccourcie
+        for _ in 0..341 * 312 {
+            // une image PAL : 341 x 312 points, impaire non raccourcie
             ppu.tick(&mut (*bus.mapper));
         }
         assert_eq!(ppu.position(), (0, 0));
         assert_eq!(ppu.frame, 1);
-        for _ in 0..341 * 312 { // image impaire : pas de saut du point impair -> meme longueur
+        for _ in 0..341 * 312 {
+            // image impaire : pas de saut du point impair -> meme longueur
             ppu.tick(&mut (*bus.mapper));
         }
         assert_eq!(ppu.position(), (0, 0));
