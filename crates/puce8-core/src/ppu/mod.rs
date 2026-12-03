@@ -92,6 +92,9 @@ pub struct Ppu {
     /// Lecture $2007 pendant le rendu : points restants de sa machine d'etat (5 a la lecture ;
     /// a 1 le tampon est rempli ; a 0 l'adressage tombe sur un fetch de plan bas).
     ale_2007: Option<u8>,
+    /// Ecriture $2007 en cours : (points restants, octet). La memoire est ecrite 6 points apres
+    /// l'acces CPU et v avance au point suivant.
+    ecriture_2007: Option<(u8, u8)>,
     /// Dernier octet d'attribut lu sur le bus PPU.
     octet_at: u8,
     /// Dernier octet lu par un fetch de rendu (fond ou sprites).
@@ -148,6 +151,7 @@ impl Ppu {
             sprite_lu: [0xFF; 3],
             v_differe: None,
             ale_2007: None,
+            ecriture_2007: None,
             octet_at: 0,
             octet_bus: 0,
         }
@@ -187,6 +191,7 @@ impl Ppu {
             _ => {}
         }
         self.appliquer_v_differe(mapper);
+        self.avancer_ecriture_2007(mapper); // avant le pixel : il voit la palette et v a jour
         self.ale_2007 = match self.ale_2007 {
             Some(n) if n > 0 => Some(n - 1),
             _ => None,
@@ -288,6 +293,39 @@ impl Ppu {
         self.read_buffer = self.octet_bus;
         self.incr_v_2007(); // E22b1 : double increment pendant le rendu
         mapper.notify_ppu_address(self.regs.v);
+    }
+
+    /// Un point de l'ecriture $2007 en cours.
+    fn avancer_ecriture_2007(&mut self, mapper: &mut dyn Mapper) {
+        match self.ecriture_2007 {
+            Some((reste, octet)) if reste > 1 => {
+                if reste == 2 {
+                    self.ppu_write(self.regs.v & 0x3FFF, octet, mapper);
+                }
+                self.ecriture_2007 = Some((reste - 1, octet));
+            }
+            Some(_) => {
+                self.ecriture_2007 = None;
+                self.incr_v_2007(); // E22b1 : double increment pendant le rendu
+                mapper.notify_ppu_address(self.regs.v);
+            }
+            None => {}
+        }
+    }
+
+    /// Fait aboutir tout de suite une seconde ecriture $2006 en attente.
+    fn finir_v_differe(&mut self, mapper: &mut dyn Mapper) {
+        if let Some((_, v)) = self.v_differe.take() {
+            self.regs.v = v;
+            mapper.notify_ppu_address(v);
+        }
+    }
+
+    /// Termine tout de suite l'ecriture $2007 en cours (nouvel acces CPU trop rapproche).
+    fn finir_ecriture_2007(&mut self, mapper: &mut dyn Mapper) {
+        while self.ecriture_2007.is_some() {
+            self.avancer_ecriture_2007(mapper);
+        }
     }
 
     /// Lecture memoire PPU pour un fetch de fond + notification du mapper (E18b).
@@ -396,6 +434,10 @@ impl Ppu {
     /// 2) les bits definis par la PPU rafraichissent ce registre
     ///    ($2002 : bits 7-5 ; $2004 : 8 bits ; $2007 : 8 bits, ou bits 5-0 pour la palette).
     pub fn cpu_read_register(&mut self, reg: u16, mapper: &mut dyn Mapper) -> u8 {
+        if reg & 0x07 == 7 {
+            self.finir_v_differe(mapper);
+            self.finir_ecriture_2007(mapper);
+        }
         if reg & 0x07 == 7 && self.oam_busy() {
             self.ale_2007 = Some(5);
         }
@@ -494,11 +536,15 @@ impl Ppu {
             return; // E29a4 : ecriture ignoree apres un reset (jusqu'a la fin du 1er VBlank)
         }
         if r == 7 {
-            // $2007 : ecrit la memoire PPU a l'adresse v (io_latch mis a jour), puis increment.
-            self.ppu_write(self.regs.v & 0x3FFF, v, mapper);
+            self.finir_v_differe(mapper);
+        }
+        if matches!(r, 6 | 7) {
+            self.finir_ecriture_2007(mapper);
+        }
+        if r == 7 {
+            // $2007 : io_latch tout de suite ; memoire puis increment quelques points plus tard.
             self.regs.write(7, v);
-            self.incr_v_2007(); // E22b1 : double increment pendant le rendu
-            mapper.notify_ppu_address(self.regs.v);
+            self.ecriture_2007 = Some((7, v));
             return;
         }
         if r == 4 {
@@ -516,13 +562,10 @@ impl Ppu {
         let ancien_v = self.regs.v;
         self.regs.write(r as u8, v);
         if second_2006 {
-            if self.oam_busy() {
-                // Pendant le rendu, v ne change que quelques points plus tard.
-                self.v_differe = Some((3, self.regs.v));
-                self.regs.v = ancien_v;
-            } else {
-                mapper.notify_ppu_address(self.regs.v);
-            }
+            // v ne change que quelques points plus tard (les fetchs de rendu ont un point d'avance).
+            let delai = if self.oam_busy() { 3 } else { 4 };
+            self.v_differe = Some((delai, self.regs.v));
+            self.regs.v = ancien_v;
         }
     }
 
@@ -553,6 +596,7 @@ impl Ppu {
         self.regs.w = false;
         self.regs.x = 0;
         self.read_buffer = 0;
+        self.ecriture_2007 = None;
         self.reset_ignore = true;
     }
 }
@@ -658,6 +702,7 @@ mod tests {
         ppu.cpu_write_register(0x2006, 0x21, &mut m); // 1re ecriture : pas de notification
         assert_eq!(m.last, None);
         ppu.cpu_write_register(0x2006, 0x08, &mut m); // 2e ecriture : v = $2108 notifie
+        ppu.finir_v_differe(&mut m); // ...quelques points plus tard
         assert_eq!(m.last, Some(0x2108));
     }
 
@@ -907,6 +952,7 @@ mod tests {
         ppu.cpu_write_register(0x2006, 0x3F, &mut m);
         ppu.cpu_write_register(0x2006, 0x01, &mut m); // v = $3F01
         ppu.cpu_write_register(0x2007, 0x7A, &mut m);
+        ppu.finir_ecriture_2007(&mut m);
         assert_eq!(ppu.palette[1], 0x3A); // masquee a $3F (0x7A & $3F)
                                           // Lecture palette : non bufferisee -> renvoie palette | (io_latch & $C0) directement.
         ppu.regs.v = 0x3F01;
@@ -931,6 +977,7 @@ mod tests {
             ppu.cpu_write_register(0x2006, 0x3F, &mut m);
             ppu.cpu_write_register(0x2006, lo, &mut m); // v = $3F1x
             ppu.cpu_write_register(0x2007, 0x2A, &mut m);
+            ppu.finir_ecriture_2007(&mut m);
             assert_eq!(ppu.palette[dst], 0x2A); // $3F1x est un miroir de $3F0x
         }
     }
@@ -946,6 +993,7 @@ mod tests {
         ppu.cpu_write_register(0x2006, 0x3F, &mut m);
         ppu.cpu_write_register(0x2006, 0x01, &mut m); // v = $3F01
         ppu.cpu_write_register(0x2007, 0x7A, &mut m); // palette[1] = 0x3A, io_latch = 0x7A
+        ppu.finir_ecriture_2007(&mut m);
         assert_eq!(ppu.palette[1], 0x3A);
         ppu.regs.v = 0x3F01;
         assert_eq!(ppu.cpu_read_register(0x2007, &mut m), 0x7A); // couleur : 0x3A | (0x7A & $C0)
@@ -981,6 +1029,7 @@ mod tests {
         ppu.cpu_write_register(0x2006, 0x20, &mut m);
         ppu.cpu_write_register(0x2006, 0x00, &mut m); // v = $2000
         ppu.cpu_write_register(0x2007, 0xAB, &mut m);
+        ppu.finir_ecriture_2007(&mut m);
         assert_eq!(ppu.ciram[0], 0xAB); // n=0 -> page 0
         ppu.regs.v = 0x2800; // n=2 -> aussi page 0 en mirroring vertical
         ppu.cpu_read_register(0x2007, &mut m); // renvoie le buffer ancien...
@@ -998,6 +1047,7 @@ mod tests {
         ppu.cpu_write_register(0x2006, 0x20, &mut m);
         ppu.cpu_write_register(0x2006, 0x00, &mut m); // v = $2000
         ppu.cpu_write_register(0x2007, 0xCD, &mut m);
+        ppu.finir_ecriture_2007(&mut m);
         assert_eq!(ppu.ciram[0], 0xCD); // n=0 -> page 0
         ppu.regs.v = 0x2400; // n=1 -> aussi page 0 en mirroring horizontal
         ppu.cpu_read_register(0x2007, &mut m);
@@ -1055,6 +1105,7 @@ mod tests {
         ppu.cpu_write_register(0x2006, 0x30, &mut m);
         ppu.cpu_write_register(0x2006, 0x50, &mut m); // v = $3050
         ppu.cpu_write_register(0x2007, 0xEF, &mut m);
+        ppu.finir_ecriture_2007(&mut m);
         assert_eq!(ppu.ciram[0x50], 0xEF); // $3050 est un miroir de $2050
     }
 
@@ -1115,6 +1166,38 @@ mod tests {
         ppu.tick(&mut espion);
         assert!(espion.addrs.contains(&0x2006)); // point 257 : lu avant la copie de t
         assert_eq!(ppu.regs.v, 0x3000);
+    }
+
+    #[test]
+    fn ecriture_2007_differee_couleur_puis_increment() {
+        let mut ppu = Ppu::new();
+        ppu.line = 245;
+        ppu.regs.v = 0x3F00;
+        let mut espion = Espion { addrs: Vec::new() };
+        ppu.cpu_write_register(0x2007, 0x21, &mut espion);
+        for _ in 0..5 {
+            ppu.tick(&mut espion);
+        }
+        assert_eq!((ppu.palette[0], ppu.regs.v), (0, 0x3F00));
+        ppu.tick(&mut espion); // 6e point : la memoire est ecrite
+        assert_eq!((ppu.palette[0], ppu.regs.v), (0x21, 0x3F00));
+        ppu.tick(&mut espion); // 7e point : v avance
+        assert_eq!(ppu.regs.v, 0x3F01);
+    }
+
+    #[test]
+    fn seconde_ecriture_2006_hors_rendu_differee_de_4_points() {
+        let mut ppu = Ppu::new();
+        ppu.line = 245;
+        let mut espion = Espion { addrs: Vec::new() };
+        ppu.cpu_write_register(0x2006, 0x3F, &mut espion);
+        ppu.cpu_write_register(0x2006, 0x05, &mut espion);
+        for _ in 0..3 {
+            ppu.tick(&mut espion);
+        }
+        assert_eq!(ppu.regs.v, 0);
+        ppu.tick(&mut espion);
+        assert_eq!(ppu.regs.v, 0x3F05);
     }
 
     #[test]

@@ -211,6 +211,7 @@ mod tests {
         }
         assert_eq!(ppu.regs.v, 0x2006); // 4 points plus tard : coarse X + 1 ET fine Y + 1
         ppu.cpu_write_register(7, 0xAB, &mut chr);
+        ppu.finir_ecriture_2007(&mut chr);
         assert_eq!(ppu.regs.v, 0x3007);
     }
 
@@ -227,6 +228,7 @@ mod tests {
         ppu.regs.mask = 0x00; // rendu coupe : increment normal
         ppu.regs.ctrl = 0x04; // +32
         ppu.cpu_write_register(7, 0xAB, &mut chr);
+        ppu.finir_ecriture_2007(&mut chr);
         assert_eq!(ppu.regs.v, 0x1026);
     }
 
