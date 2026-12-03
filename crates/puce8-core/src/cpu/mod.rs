@@ -347,6 +347,26 @@ mod tests {
     }
 
     #[test]
+    fn branchement_pris_ignore_irq_tardive() {
+        let mut bus = TestBus::new();
+        bus.set_vector(0xFFFC, 0x8000);
+        bus.set_vector(0xFFFE, 0x9000);
+        bus.load(0x8000, &[0x58, 0xEA, 0x18, 0x90, 0x00, 0xEA, 0xEA]); // CLI NOP CLC BCC NOP
+        let mut cpu = Cpu::new();
+        run_reset(&mut cpu, &mut bus);
+        for _ in 0..3 {
+            cpu.step_instruction(&mut bus);
+        }
+        cpu.tick(&mut bus); // opcode BCC
+        bus.irq = true;
+        cpu.tick(&mut bus); // operande
+        cpu.tick(&mut bus); // branchement pris
+        assert_eq!(cpu.pc, 0x8005);
+        cpu.step_instruction(&mut bus); // l'instruction suivante passe avant l'IRQ
+        assert_eq!(cpu.pc, 0x8006);
+    }
+
+    #[test]
     fn jam_bloque() {
         let mut bus = TestBus::new();
         bus.set_vector(0xFFFC, 0x8000);

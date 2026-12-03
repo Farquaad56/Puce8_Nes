@@ -172,6 +172,10 @@ impl super::Cpu {
                 }
             }
             MicroOp::BranchTaken => {
+                // Un branchement pris ignore une IRQ apparue pendant la lecture de l'operande.
+                if self.run_irq && !self.prev_run_irq {
+                    self.run_irq = false;
+                }
                 let _ = bus.read(self.pc); // lecture factice R*(PC)
                 self.addr = self.pc.wrapping_add((self.data as i8) as u16);
                 if (self.addr ^ self.pc) & 0xFF00 == 0 {
