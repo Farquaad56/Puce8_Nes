@@ -98,7 +98,7 @@ impl Ppu {
     /// Lignes 0-239 et pre-render, rendu actif, points 257-320 : 8 emplacements x 8 points.
     /// Point k (1-8) de l'emplacement i : 1 et 3 = lectures NT "poubelle", 5 = motif bas, 7 = motif haut.
     /// Emplacement vide : tuile $FF quand meme lue (donnees ignorees) ; ces acces comptent pour le MMC3.
-    /// Ligne pre-render : aucun sprite pour la ligne 0 (count = 0).
+    /// Ligne pre-render : sprites de la ligne 0 tires de l'ancienne OAM secondaire.
     pub(super) fn sprite_fetch_dot(&mut self, mapper: &mut dyn Mapper) {
         let (line, dot) = (self.line, self.point);
         if self.regs.mask & 0x18 == 0
@@ -108,11 +108,8 @@ impl Ppu {
             return;
         }
         let i = usize::from((dot - 257) / 8);
-        let found = if line == self.pre_render_line {
-            0
-        } else {
-            self.sprite_eval.found
-        };
+        // La ligne pre-render recharge l'OAM secondaire laissee par la ligne 239.
+        let found = self.sprite_eval.found;
         let (y, tile, attr, x) = if i < usize::from(found) {
             let s = &self.sprite_eval.secondary[i * 4..i * 4 + 4];
             (s[0], s[1], s[2], s[3])
@@ -121,6 +118,9 @@ impl Ppu {
         };
         let height = self.sprite_height();
         let row = line.wrapping_sub(u16::from(y)) & (height - 1);
+        // La pre-render compare avec (ligne & $FF) : un sprite hors plage reste transparent.
+        let visible = line != self.pre_render_line
+            || super::sprites::SpriteEval::in_range(line & 0xFF, y, height);
         let addr = sprite_pattern_addr(tile, row, attr, height, self.regs.ctrl);
         match (dot - 257) % 8 {
             0 | 2 => {
@@ -132,26 +132,25 @@ impl Ppu {
             }
             4 => {
                 let b = self.read_bg(addr, mapper);
-                self.sprite_line.slots[i].pat_lo = load_pattern(b, attr);
+                self.sprite_line.slots[i].pat_lo = if visible { load_pattern(b, attr) } else { 0 };
             }
             6 => {
                 let b = self.read_bg(addr + 8, mapper);
                 let slot = &mut self.sprite_line.slots[i];
-                slot.pat_hi = load_pattern(b, attr);
+                slot.pat_hi = if visible { load_pattern(b, attr) } else { 0 };
                 slot.attr = attr;
                 slot.x = x;
-                slot.is_sprite0 =
-                    i == 0 && line != self.pre_render_line && self.sprite_eval.sprite0_in_range;
+                slot.is_sprite0 = i == 0 && self.sprite_eval.sprite0_in_range;
             }
             _ => {}
         }
     }
 
-    /// Pixel des sprites au x donne (E21b2), apres masquage : aucun sprite sur la ligne 0,
-    /// ni si `mask & 0x10 == 0`, ni si x < 8 avec `mask & 0x04 == 0`.
+    /// Pixel des sprites au x donne (E21b2), apres masquage : aucun sprite
+    /// si `mask & 0x10 == 0`, ni si x < 8 avec `mask & 0x04 == 0`.
     pub(super) fn sprite_at(&self, x: usize) -> SpritePixel {
         let mask = self.regs.mask;
-        if self.line == 0 || mask & 0x10 == 0 || (x < 8 && mask & 0x04 == 0) {
+        if mask & 0x10 == 0 || (x < 8 && mask & 0x04 == 0) {
             return SpritePixel::default();
         }
         self.sprite_line.pixel(x as u8)
@@ -262,6 +261,20 @@ mod tests {
         assert_eq!(l.slots[0].pat_hi, 0b1000_0000);
         assert_eq!((l.slots[0].attr, l.slots[0].x), (0x41, 100));
         assert!(l.slots[0].is_sprite0);
+    }
+
+    #[test]
+    fn pre_render_prepare_la_ligne_0() {
+        // OAM secondaire restee de la ligne 239 ; la pre-render compare avec 261 & $FF = 5.
+        for (y, attendu) in [(0, 0x81), (200, 0x00)] {
+            let mut ppu = ppu_ligne(261);
+            ppu.sprite_eval.found = 1;
+            ppu.sprite_eval.secondary[0..4].copy_from_slice(&[y, 0x42, 0x00, 10]);
+            let mut m = espion();
+            m.mem[0x0425] = 0x81;
+            jusqu_a(&mut ppu, &mut m, (261, 320));
+            assert_eq!(ppu.sprite_line.slots[0].pat_lo, attendu, "y = {y}");
+        }
     }
 
     #[test]
