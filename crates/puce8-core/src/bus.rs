@@ -20,6 +20,9 @@ pub struct Bus {
     pub ppu: Ppu,
     /// Dernier octet lu avec succes ou ecrit (open bus).
     pub open_bus: u8,
+    /// Bus de donnees interne du 6502 : suit les acces du CPU, pas ceux des DMA. Une lecture de
+    /// $4015 ne modifie que lui et y prend son bit 5.
+    bus_interne: u8,
     /// Compteur de cycles CPU (cadence plus tard par Nes::tick).
     pub cpu_cycles: u64,
     /// DMA OAM en cours (E16b) : vole des cycles au CPU apres une ecriture $4014.
@@ -52,6 +55,7 @@ impl Bus {
             mapper,
             ppu: Ppu::with_region(region),
             open_bus: 0,
+            bus_interne: 0,
             cpu_cycles: 0,
             dma: OamDma::Idle,
             dmc_dma: DmcDma::Idle,
@@ -82,6 +86,12 @@ impl Bus {
     /// Un cycle de DMA (E33b1). La DMC avance d'abord ; si elle prend un get pendant que
     /// l'OAM DMA allait lire, l'OAM saute ce get et le put qui suit (2 cycles par octet DMC).
     pub fn dma_tick(&mut self) {
+        let interne = self.bus_interne; // les acces de la DMA ne l'atteignent pas
+        self.dma_cycle();
+        self.bus_interne = interne;
+    }
+
+    fn dma_cycle(&mut self) {
         let dmc_get = matches!(self.dmc_dma, DmcDma::Get(_));
         let oam_acces = !dmc_get
             && !self.oam_pause
@@ -115,23 +125,25 @@ impl Bus {
 
     /// Lecture par une DMA (get DMC ou OAM) pendant que le CPU est arrete sur $4000-$401F : les
     /// registres APU restent actifs, avec des miroirs tous les $20 octets sur tout l'espace.
-    fn conflit_apu(&mut self, a: u16) {
+    fn conflit_apu(&mut self, a: u16) -> Option<u8> {
         if !matches!(self.halted_addr, Some(0x4000..=0x401F)) {
-            return;
+            return None;
         }
+        let externe = a < 0x4000 || (a >= 0x4020 && self.mapper.cpu_peek(a).is_some());
         match a & 0x1F {
             0x15 => {
                 let v = (self.open_bus & 0x20) | self.apu.read_status();
-                let externe = a < 0x4000 || (a >= 0x4020 && self.mapper.cpu_peek(a).is_some());
                 if !externe {
                     self.open_bus = v; // aucune memoire ne repond a cette adresse
                 }
+                return Some(v);
             }
             r @ (0x16 | 0x17) if !self.relecture_manette => {
                 self.open_bus = self.controller.read(usize::from(r & 1), self.open_bus);
             }
             _ => {}
         }
+        None
     }
 
     /// Lecture d'un octet par la DMA : memoire, puis conflit eventuel avec les registres APU.
@@ -140,8 +152,7 @@ impl Bus {
         if !(0x4000..=0x401F).contains(&a) {
             let _ = self.read(a);
         }
-        self.conflit_apu(a);
-        self.open_bus
+        self.conflit_apu(a).unwrap_or(self.open_bus)
     }
 
     /// Un cycle de la DMC DMA : arret -> factice -> [alignement] -> get.
@@ -160,7 +171,7 @@ impl Bus {
             DmcDma::Align(a) => DmcDma::Get(a),
             DmcDma::Get(a) => {
                 let v = self.read(a);
-                self.conflit_apu(a); // le CPU voit le bus apres conflit, le DMC garde l'octet
+                let _ = self.conflit_apu(a); // le CPU voit le bus apres conflit, le DMC garde l'octet
                 self.apu.dmc_dma_complete(v);
                 DmcDma::Idle
             }
@@ -254,6 +265,32 @@ impl Bus {
 
 impl CpuBus for Bus {
     fn read(&mut self, addr: u16) -> u8 {
+        let value = self.lire(addr);
+        self.bus_interne = value;
+        value
+    }
+
+    fn write(&mut self, addr: u16, value: u8) {
+        self.bus_interne = value;
+        self.ecrire(addr, value);
+    }
+
+    fn peek(&self, addr: u16) -> u8 {
+        self.voir(addr)
+    }
+
+    fn nmi_line(&self) -> bool {
+        self.ppu.nmi_line()
+    }
+
+    fn irq_line(&self) -> bool {
+        self.mapper.irq_pending() || self.apu.irq_line() // E28b1 + E30c1
+    }
+}
+
+impl Bus {
+    /// Lecture avec effets sur le bus externe.
+    fn lire(&mut self, addr: u16) -> u8 {
         match addr {
             // $0000-$1FFF : RAM 2 Ko, miroir sur les 11 bits bas.
             0x0000..=0x1FFF => {
@@ -268,7 +305,7 @@ impl CpuBus for Bus {
                 value
             }
             // E30c1 : etat APU ; bit 5 = open bus ; cette lecture ne modifie pas l'open bus.
-            0x4015 => (self.open_bus & 0x20) | self.apu.read_status(),
+            0x4015 => (self.bus_interne & 0x20) | self.apu.read_status(),
             // E24a2 : manettes ; bits 5-7 = open bus, puis l'octet lu devient l'open bus.
             0x4016 | 0x4017 => {
                 let value = self.controller.read(usize::from(addr & 1), self.open_bus);
@@ -288,7 +325,7 @@ impl CpuBus for Bus {
         }
     }
 
-    fn write(&mut self, addr: u16, value: u8) {
+    fn ecrire(&mut self, addr: u16, value: u8) {
         match addr {
             0x0000..=0x1FFF => {
                 self.ram[usize::from(addr & 0x07FF)] = value;
@@ -327,26 +364,18 @@ impl CpuBus for Bus {
         }
     }
 
-    fn peek(&self, addr: u16) -> u8 {
+    fn voir(&self, addr: u16) -> u8 {
         // Meme decodage que `read`, sans toucher l'open bus.
         match addr {
             0x0000..=0x1FFF => self.ram[usize::from(addr & 0x07FF)],
             // $2000-$3FFF : PPU (miroir sur les 11 bits bas).
             0x2000..=0x3FFF => self.ppu.cpu_peek_register(addr & 7),
-            0x4015 => (self.open_bus & 0x20) | self.apu.peek_status(),
+            0x4015 => (self.bus_interne & 0x20) | self.apu.peek_status(),
             0x4016 | 0x4017 => self.controller.peek(usize::from(addr & 1), self.open_bus),
             // $4000-$401F : APU (stubs).
             0x4000..=0x401F => self.open_bus,
             _ => self.mapper.cpu_peek(addr).unwrap_or(self.open_bus),
         }
-    }
-
-    fn nmi_line(&self) -> bool {
-        self.ppu.nmi_line()
-    }
-
-    fn irq_line(&self) -> bool {
-        self.mapper.irq_pending() || self.apu.irq_line() // E28b1 + E30c1
     }
 }
 
@@ -544,6 +573,16 @@ mod tests {
         bus.dma_tick();
         // Bits hauts : octet de l'echantillon ($F6) ; bits bas : manette 1 (0, rien d'appuye).
         assert_eq!(bus.open_bus & 0xE1, 0xE0);
+    }
+
+    #[test]
+    fn dma_ne_touche_pas_le_bus_interne() {
+        let mut bus = Bus::for_test_with_prg(&[0xFF; 0x4000]);
+        bus.write(0x0000, 0x00); // bus interne : bit 5 a 0
+        bus.dmc_dma = DmcDma::Get(0xC000); // l'echantillon $FF passe sur le bus externe
+        bus.dma_tick();
+        assert_eq!(bus.open_bus, 0xFF);
+        assert_eq!(bus.read(0x4015) & 0x20, 0);
     }
 
     #[test]
