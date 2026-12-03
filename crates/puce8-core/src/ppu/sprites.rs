@@ -25,6 +25,8 @@ pub struct SpriteEval {
     sec_idx: u8,
     /// Octet lu au point impair, ecrit au point pair suivant.
     latch: u8,
+    /// Octet present sur le bus de l'OAM, lu par `$2004`.
+    bus: u8,
     /// Les 64 sprites ont ete parcourus (ou 8 trouves, voir E20b).
     done: bool,
     /// Overflow detecte sur cette ligne (E20b1) ; recopie dans `Ppu::sprite_overflow` (E20b2).
@@ -51,6 +53,7 @@ impl SpriteEval {
             premier: true,
             sec_idx: 0,
             latch: 0,
+            bus: 0,
             done: false,
             overflow: false,
             skip: 0,
@@ -81,9 +84,19 @@ impl SpriteEval {
                 self.secondary[usize::from(dot / 2 - 1)] = 0xFF;
             }
             65..=256 if dot % 2 == 1 => {
-                self.latch = oam[usize::from(self.n) * 4 + usize::from(self.m)];
+                let a = usize::from(self.n) * 4 + usize::from(self.m);
+                // Les bits 2-4 des octets d'attribut n'existent pas dans l'OAM.
+                self.latch = oam[a] & if a & 3 == 2 { 0xE3 } else { 0xFF };
+                self.bus = self.latch;
             }
-            65..=256 => self.write_step(line, height),
+            65..=256 => {
+                // Plus d'ecriture possible (OAM secondaire pleine ou OAM parcourue) :
+                // le point pair relit l'OAM secondaire.
+                if self.done || self.found >= 8 {
+                    self.bus = self.secondary[usize::from(self.sec_idx & 31)];
+                }
+                self.write_step(line, height);
+            }
             _ => {}
         }
     }
@@ -91,6 +104,7 @@ impl SpriteEval {
     /// Point pair (65-256) : copie de l'octet lu, puis avance de n / m.
     fn write_step(&mut self, line: u16, height: u16) {
         if self.done {
+            self.n = (self.n + 1) & 63; // la lecture continue, sprite par sprite
             return;
         }
         if self.found >= 8 {
@@ -152,6 +166,7 @@ impl SpriteEval {
             }
             if self.skip == 0 {
                 self.done = true;
+                self.m = 0;
             }
             return;
         }
@@ -169,9 +184,9 @@ impl SpriteEval {
         }
     }
 
-    /// Octet sur le bus interne de l'evaluation (dernier octet lu dans l'OAM) : lu par `$2004` (E20b3).
+    /// Octet sur le bus de l'OAM pendant l'evaluation : lu par `$2004` (E20b3).
     pub fn bus_value(&self) -> u8 {
-        self.latch
+        self.bus
     }
 
     /// Sprite suivant ; apres le 64e, l'evaluation est terminee.
@@ -179,6 +194,7 @@ impl SpriteEval {
         self.n += 1;
         if self.n == 64 {
             self.n = 0;
+            self.m = 0;
             self.done = true;
         }
     }
@@ -294,14 +310,14 @@ impl Ppu {
 
     /// Lecture `$2004` pendant l'evaluation (lignes 0-239, points 65-256, rendu actif) :
     /// renvoie l'octet que l'evaluation vient de lire dans l'OAM (E20b3).
-    /// Aux points 257-340 : octet de l'OAM secondaire designe par son compteur d'adresse.
+    /// Au point 0 et aux points 257-340 : octet de l'OAM secondaire designe par son compteur d'adresse.
     pub(super) fn oam_eval_read(&self) -> Option<u8> {
         if self.regs.mask & 0x18 == 0 || self.line > 239 {
             return None;
         }
         match self.point {
             65..=256 => Some(self.sprite_eval.bus_value()),
-            257..=340 => Some(self.sprite_eval.secondary[usize::from(self.oam2_adresse)]),
+            0 | 257..=340 => Some(self.sprite_eval.secondary[usize::from(self.oam2_adresse)]),
             _ => None,
         }
     }
@@ -355,9 +371,10 @@ mod tests {
         }
         let e = ligne(&oam, 50, 8);
         assert_eq!(e.found, 3);
-        assert_eq!(&e.secondary[0..4], &[45, 5, 5, 5]);
-        assert_eq!(&e.secondary[4..8], &[45, 9, 9, 9]);
-        assert_eq!(&e.secondary[8..12], &[45, 20, 20, 20]);
+        // Octet 2 (attribut) : les bits 2-4 n'existent pas.
+        assert_eq!(&e.secondary[0..4], &[45, 5, 1, 5]);
+        assert_eq!(&e.secondary[4..8], &[45, 9, 1, 9]);
+        assert_eq!(&e.secondary[8..12], &[45, 20, 0, 20]);
         assert_eq!(e.secondary[12], 0xFF);
     }
 
@@ -374,7 +391,7 @@ mod tests {
             e.step(dot, &oam, 50, 8);
         }
         assert!(e.sprite0_in_range);
-        assert_eq!(&e.secondary[0..4], &[50, 0x11, 0x22, 0xFF]);
+        assert_eq!(&e.secondary[0..4], &[50, 0x01, 0x22, 0xFF]); // $06 : attribut
     }
 
     #[test]
@@ -459,6 +476,36 @@ mod tests {
         assert_eq!(ppu.cpu_read_register(4, &mut (*bus.mapper)), 0xFF);
         ppu.regs.mask = 0; // rendu coupe : lecture normale
         assert_eq!(ppu.cpu_read_register(4, &mut (*bus.mapper)), 0x42);
+    }
+
+    #[test]
+    fn bus_oam_apres_remplissage_et_apres_parcours() {
+        // 8 sprites trouves : le point pair relit l'OAM secondaire (adresse 0).
+        let mut oam = oam_vide();
+        for n in 0..8 {
+            oam[n * 4] = 50;
+        }
+        let mut e = SpriteEval::new();
+        for dot in 1..=130 {
+            e.step(dot, &oam, 50, 8);
+        }
+        assert_eq!(e.bus_value(), 50);
+        // Aucun sprite dans la plage : apres le 64e, la lecture continue sprite par sprite.
+        let mut oam = oam_vide();
+        oam[0] = 0xF0;
+        oam[4] = 0xF4;
+        let mut e = SpriteEval::new();
+        for dot in 1..=195 {
+            e.step(dot, &oam, 50, 8);
+        }
+        assert_eq!(e.bus_value(), 0xF4);
+    }
+
+    #[test]
+    fn evaluation_ignore_les_bits_absents_des_attributs() {
+        let mut oam = oam_vide();
+        oam[0..4].copy_from_slice(&[50, 1, 0xFF, 3]);
+        assert_eq!(ligne(&oam, 50, 8).secondary[2], 0xE3);
     }
 
     #[test]
