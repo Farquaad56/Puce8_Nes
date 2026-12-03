@@ -247,7 +247,8 @@ impl Puce8App {
 
     /// Charge une ROM (menu Ouvrir ou glisser-deposer) ; en cas d'erreur, la garde pour l'afficher.
     fn open_rom(&mut self, path: &str) {
-        match app::load_rom(path) {
+        // Eopt2e : ouverture dans l'app (menu / glisser-deposer) = region de l'en-tete.
+        match app::load_rom(path, None) {
             Ok(nes) => {
                 self.save_sav(); // E29a3 : sauvegarde du jeu precedent
                 self.nes = Some(nes);

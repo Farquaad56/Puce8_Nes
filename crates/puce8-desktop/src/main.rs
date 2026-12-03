@@ -10,12 +10,12 @@ fn main() {
         std::process::exit(1);
     });
     if let Some(n) = args.headless_frames {
-        headless(args.rom.as_deref(), n);
+        headless(args.rom.as_deref(), n, args.region);
         return;
     }
     // E23a2 : fenetre eframe/egui.
     let nes = args.rom.as_deref().map(|p| {
-        app::load_rom(p).unwrap_or_else(|e| {
+        app::load_rom(p, args.region).unwrap_or_else(|e| {
             eprintln!("{e}");
             std::process::exit(1);
         })
@@ -34,12 +34,12 @@ fn main() {
 }
 
 /// Mode sans fenetre : N images, affichage des images/s, puis sortie (E23a1, utilise en E37b).
-fn headless(rom: Option<&str>, frames: u32) {
+fn headless(rom: Option<&str>, frames: u32, region: Option<puce8_core::region::Region>) {
     let Some(path) = rom else {
         eprintln!("--headless-frames demande une ROM");
         std::process::exit(1);
     };
-    let mut nes = app::load_rom(path).unwrap_or_else(|e| {
+    let mut nes = app::load_rom(path, region).unwrap_or_else(|e| {
         eprintln!("{e}");
         std::process::exit(1);
     });

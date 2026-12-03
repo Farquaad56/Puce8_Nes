@@ -2,6 +2,7 @@
 
 use puce8_core::nes::Nes;
 use puce8_core::ppu::palette::to_rgba;
+use puce8_core::region::Region;
 
 /// Duree d'une image NTSC en secondes (60,0988 images/s).
 pub const FRAME_DT: f64 = 1.0 / 60.0988;
@@ -19,6 +20,8 @@ pub struct Args {
     pub no_audio: bool,
     /// Eopt1a : affiche chaque evenement brut de manette et l'ecrit dans `out/pad_debug.txt`.
     pub pad_debug: bool,
+    /// Eopt2e : region forcee pour la ROM de la ligne de commande. Absent = detection depuis l'en-tete.
+    pub region: Option<Region>,
 }
 
 /// `puce8-desktop [rom.nes] [--scale N] [--headless-frames N] [--no-audio] [--pad-debug]`.
@@ -29,6 +32,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
         headless_frames: None,
         no_audio: false,
         pad_debug: false,
+        region: None,
     };
     let mut i = 0;
     while i < args.len() {
@@ -55,6 +59,16 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
                 out.pad_debug = true;
                 i += 1;
             }
+            // Eopt2e : region forcee pour la ROM (pal ou ntsc) ; absent = en-tete.
+            "--region" => {
+                let v = args.get(i + 1).cloned().ok_or_else(|| "--region attend une valeur")?;
+                out.region = Some(match v.as_str() {
+                    "pal" => Region::Pal,
+                    "ntsc" => Region::Ntsc,
+                    _ => return Err(format!("--region : valeur inconnue {v} (pal ou ntsc)")),
+                });
+                i += 2;
+            }
             a if a.starts_with("--") => return Err(format!("option inconnue : {a}")),
             a => {
                 out.rom = Some(a.to_string());
@@ -66,9 +80,11 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
 }
 
 /// Charge une ROM ; message d'erreur lisible si le fichier ou la ROM est invalide.
-pub fn load_rom(path: &str) -> Result<Nes, String> {
+/// `region` force la region (Eopt2e) ; `None` = detection depuis l'en-tete.
+pub fn load_rom(path: &str, region: Option<Region>) -> Result<Nes, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("impossible de lire {path} : {e}"))?;
-    Nes::from_rom(&bytes).map_err(|e| format!("ROM invalide {path} : {e:?}"))
+    Nes::from_rom_region(&bytes, region)
+        .map_err(|e| format!("ROM invalide {path} : {e:?}"))
 }
 
 /// Texte de la barre d'etat pour une ROM : nom du fichier + numero de mapper (E23a3).
@@ -175,7 +191,19 @@ mod tests {
 
     #[test]
     fn rom_invalide() {
-        assert!(load_rom("n_existe_pas.nes").is_err());
+        assert!(load_rom("n_existe_pas.nes", None).is_err());
+    }
+
+    #[test]
+    fn option_region() {
+        // Eopt2e : --region force la region de la ROM ; absent = None (en-tete).
+        let a = parse_args(&s(&["jeu.nes", "--region", "pal"])).unwrap();
+        assert_eq!(a.region, Some(Region::Pal));
+        let a = parse_args(&s(&["jeu.nes", "--region", "ntsc"])).unwrap();
+        assert_eq!(a.region, Some(Region::Ntsc));
+        assert_eq!(parse_args(&s(&["jeu.nes"])).unwrap().region, None);
+        assert!(parse_args(&s(&["jeu.nes", "--region"])).is_err());
+        assert!(parse_args(&s(&["jeu.nes", "--region", "secam"])).is_err());
     }
 
     #[test]
