@@ -234,12 +234,19 @@ impl Ppu {
 
     /// Lecture `$2004` pendant l'evaluation (lignes 0-239, points 65-256, rendu actif) :
     /// renvoie l'octet que l'evaluation vient de lire dans l'OAM (E20b3).
-    /// SIMPLIFICATION: points 257-320 (fetchs des sprites) non geres ici, revu en E21/E36.
+    /// Aux points 257-320 : octet de l'OAM secondaire de l'emplacement en cours de fetch
+    /// (Y, tuile, attribut puis X) ; un emplacement vide donne $FF.
     pub(super) fn oam_eval_read(&self) -> Option<u8> {
-        if self.regs.mask & 0x18 != 0 && self.line <= 239 && (65..=256).contains(&self.point) {
-            Some(self.sprite_eval.bus_value())
-        } else {
-            None
+        if self.regs.mask & 0x18 == 0 || self.line > 239 {
+            return None;
+        }
+        match self.point {
+            65..=256 => Some(self.sprite_eval.bus_value()),
+            257..=320 => {
+                let p = usize::from(self.point - 257);
+                Some(self.sprite_eval.secondary[(p / 8) * 4 + (p % 8).min(3)])
+            }
+            _ => None,
         }
     }
 
@@ -399,6 +406,16 @@ mod tests {
     }
 
     #[test]
+    fn lecture_2004_pendant_les_fetchs() {
+        let (mut ppu, mut bus) = ppu_ligne(10);
+        ppu.oam[0..4].copy_from_slice(&[9, 0x11, 0x22, 0x33]);
+        jusqu_a(&mut ppu, &mut bus, (10, 258));
+        assert_eq!(ppu.cpu_read_register(4, &mut (*bus.mapper)), 0x11);
+        jusqu_a(&mut ppu, &mut bus, (10, 310)); // emplacement 6 : vide
+        assert_eq!(ppu.cpu_read_register(4, &mut (*bus.mapper)), 0xFF);
+    }
+
+    #[test]
     fn pas_d_eval_sans_rendu() {
         let (mut ppu, mut bus) = ppu_ligne(10);
         ppu.regs.mask = 0;
@@ -497,7 +514,7 @@ mod tests {
     fn ecriture_2004_rendu() {
         let (mut ppu, mut bus) = ppu_ligne(10);
         jusqu_a(&mut ppu, &mut bus, (10, 100));
-        ppu.regs.oam_addr = 0x10;
+        ppu.regs.oam_addr = 0x12;
         let avant = ppu.oam;
         ppu.cpu_write_register(4, 0xAB, &mut (*bus.mapper));
         assert_eq!(ppu.regs.oam_addr, 0x14); // + 4

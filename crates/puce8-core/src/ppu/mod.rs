@@ -414,8 +414,8 @@ impl Ppu {
         }
         if r == 4 {
             if self.oam_busy() {
-                // E20b3 : pendant le rendu, pas d'ecriture, mais oam_addr += 4.
-                self.regs.oam_addr = self.regs.oam_addr.wrapping_add(4);
+                // E20b3 : pendant le rendu, pas d'ecriture, mais oam_addr += 4 puis realignement.
+                self.regs.oam_addr = self.regs.oam_addr.wrapping_add(4) & 0xFC;
             } else {
                 // $2004 : ecrit oam[oam_addr] puis increment (wrap a 256).
                 self.oam[usize::from(self.regs.oam_addr)] = v;
