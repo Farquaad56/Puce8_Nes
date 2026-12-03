@@ -75,6 +75,9 @@ impl Action53 {
 }
 
 impl Mapper for Action53 {
+    fn etat(&mut self, f: &mut crate::etat::Flux) {
+        crate::etat::Champ::etat(self, f)
+    }
     fn cpu_read(&mut self, addr: u16) -> Option<u8> {
         self.read_at(addr)
     }
@@ -124,6 +127,8 @@ impl Mapper for Action53 {
         }
     }
 }
+
+crate::etat_struct!(Action53 { chr, selection, chr_bank, interne, mode, externe } hors { prg_rom });
 
 #[cfg(test)]
 mod tests {

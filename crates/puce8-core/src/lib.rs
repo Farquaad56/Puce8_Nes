@@ -5,6 +5,7 @@ pub mod controller;
 pub mod cpu;
 pub mod debug;
 pub mod dma;
+pub mod etat;
 pub mod mapper;
 pub mod nes;
 pub mod ppu;

@@ -5,6 +5,7 @@ use crate::cartridge::{Cartridge, RomError};
 use crate::cpu::Cpu;
 use crate::cpu::CpuBus;
 use crate::dma::OamDma;
+use crate::etat::{self, Champ, ErreurEtat, Flux};
 use crate::region::Region;
 
 /// Points PPU par cycle CPU (NTSC).
@@ -17,6 +18,8 @@ pub const PPU_DOTS_BEFORE_CPU: u32 = 2;
 pub struct Nes {
     pub cpu: Cpu,
     pub bus: Bus,
+    /// Empreinte de la ROM chargee : un etat ne se recharge que sur le meme jeu.
+    empreinte: u64,
 }
 
 impl Nes {
@@ -32,6 +35,7 @@ impl Nes {
         Ok(Nes {
             cpu: Cpu::new(),
             bus: Bus::with_ppu_region(cart, region)?,
+            empreinte: etat::empreinte(bytes),
         })
     }
 
@@ -108,6 +112,35 @@ impl Nes {
     /// Restaure la RAM de batterie (contenu d'un .sav) (E29a1).
     pub fn load_battery_ram(&mut self, data: &[u8]) {
         self.bus.mapper.load_battery_ram(data);
+    }
+
+    /// Etat complet de la machine (CPU, PPU, APU, cartouche), a tout moment.
+    pub fn save_state(&mut self) -> Vec<u8> {
+        let mut f = Flux::ecriture();
+        self.cpu.etat(&mut f);
+        self.bus.etat(&mut f);
+        etat::emballer(self.empreinte, f.finir())
+    }
+
+    /// Restaure un etat de `save_state`. En cas d'erreur la machine n'est pas modifiee.
+    pub fn load_state(&mut self, data: &[u8]) -> Result<(), ErreurEtat> {
+        let corps = etat::deballer(self.empreinte, data)?;
+        let secours = self.save_state();
+        if self.appliquer(corps) {
+            self.bus.apu.vider_audio();
+            Ok(())
+        } else {
+            let ancien = etat::deballer(self.empreinte, &secours)?;
+            self.appliquer(ancien);
+            Err(ErreurEtat::Corrompu)
+        }
+    }
+
+    fn appliquer(&mut self, corps: &[u8]) -> bool {
+        let mut f = Flux::lecture(corps);
+        self.cpu.etat(&mut f);
+        self.bus.etat(&mut f);
+        f.termine()
     }
 
     /// Lecture directe en memoire (pour les tests).

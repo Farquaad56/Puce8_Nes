@@ -81,6 +81,8 @@ impl Pulse {
     }
 }
 
+crate::etat_struct!(Pulse { is_pulse1, duty, step, period, timer, envelope, sweep } hors {  });
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -52,6 +52,8 @@ impl Envelope {
     }
 }
 
+crate::etat_struct!(Envelope { start, looping, constant, volume, decay, divider } hors {  });
+
 #[cfg(test)]
 mod tests {
     use super::*;

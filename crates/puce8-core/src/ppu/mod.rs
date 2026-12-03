@@ -615,6 +615,8 @@ impl Ppu {
     }
 }
 
+crate::etat_struct!(Ppu { line, point, frame, vblank, suppress_vbl, nmi_suppressed, frame_complete, regs, read_buffer, ciram, palette, oam, sprite_eval, sprite_overflow, nt_latch, at_latch, pat_lo_latch, pat_hi_latch, bg, framebuffer, sprite_line, sprite0_hit, open_bus, reset_ignore, pre_render_line, lines, odd_skip, rendu_retarde, oam2_adresse, oam2_debordee, oam_rendu, oam_corruption, sprite_lu, v_differe, ale_2007, ecriture_2007, octet_at, octet_bus } hors {  });
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -627,6 +629,7 @@ mod tests {
     }
 
     impl Mapper for MapperNotif {
+        fn etat(&mut self, _f: &mut crate::etat::Flux) {}
         fn cpu_read(&mut self, _addr: u16) -> Option<u8> {
             None
         }
@@ -655,6 +658,7 @@ mod tests {
     }
 
     impl Mapper for Espion {
+        fn etat(&mut self, _f: &mut crate::etat::Flux) {}
         fn cpu_read(&mut self, _addr: u16) -> Option<u8> {
             None
         }
@@ -685,6 +689,7 @@ mod tests {
     }
 
     impl Mapper for MapperMem {
+        fn etat(&mut self, _f: &mut crate::etat::Flux) {}
         fn cpu_read(&mut self, _addr: u16) -> Option<u8> {
             None
         }

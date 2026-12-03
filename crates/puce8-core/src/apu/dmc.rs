@@ -189,6 +189,8 @@ impl Dmc {
     }
 }
 
+crate::etat_struct!(Dmc { irq_enabled, looping, rate, timer, level, sample_addr, sample_len, current_addr, remaining, buffer, shift, bits, silence, irq, lecture_fraiche, fantome } hors {  });
+
 #[cfg(test)]
 mod tests {
     use super::*;

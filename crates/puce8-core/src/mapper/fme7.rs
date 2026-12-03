@@ -87,6 +87,9 @@ impl Fme7 {
 }
 
 impl Mapper for Fme7 {
+    fn etat(&mut self, f: &mut crate::etat::Flux) {
+        crate::etat::Champ::etat(self, f)
+    }
     fn cpu_read(&mut self, addr: u16) -> Option<u8> {
         self.read_at(addr)
     }
@@ -146,6 +149,8 @@ impl Mapper for Fme7 {
         self.prg_ram[..n].copy_from_slice(&data[..n]);
     }
 }
+
+crate::etat_struct!(Fme7 { prg_ram, chr, commande, chr_regs, prg, mirroring, irq_active, compteur_actif, compteur, irq } hors { prg_rom, has_battery });
 
 #[cfg(test)]
 mod tests {

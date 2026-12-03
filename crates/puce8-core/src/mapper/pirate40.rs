@@ -44,6 +44,9 @@ impl Pirate40 {
 }
 
 impl Mapper for Pirate40 {
+    fn etat(&mut self, f: &mut crate::etat::Flux) {
+        crate::etat::Champ::etat(self, f)
+    }
     fn cpu_read(&mut self, addr: u16) -> Option<u8> {
         self.read_at(addr)
     }
@@ -95,6 +98,8 @@ impl Mapper for Pirate40 {
         self.irq
     }
 }
+
+crate::etat_struct!(Pirate40 { chr, banque_c000, compteur, actif, irq, mirroring } hors { prg_rom });
 
 #[cfg(test)]
 mod tests {

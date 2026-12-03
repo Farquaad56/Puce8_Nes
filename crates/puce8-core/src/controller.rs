@@ -106,6 +106,9 @@ impl Controller {
     }
 }
 
+crate::etat_struct!(Port { buttons, strobe, shift, count } hors {  });
+crate::etat_struct!(Controller { ports } hors {  });
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -46,6 +46,8 @@ impl LengthCounter {
     }
 }
 
+crate::etat_struct!(LengthCounter { counter, halt, enabled } hors {  });
+
 #[cfg(test)]
 mod tests {
     use super::*;

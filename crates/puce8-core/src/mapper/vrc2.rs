@@ -43,6 +43,9 @@ impl Vrc2a {
 }
 
 impl Mapper for Vrc2a {
+    fn etat(&mut self, f: &mut crate::etat::Flux) {
+        crate::etat::Champ::etat(self, f)
+    }
     fn cpu_read(&mut self, addr: u16) -> Option<u8> {
         self.read_at(addr)
     }
@@ -94,6 +97,8 @@ impl Mapper for Vrc2a {
         self.mirroring
     }
 }
+
+crate::etat_struct!(Vrc2a { chr, prg, chr_regs, mirroring } hors { prg_rom });
 
 #[cfg(test)]
 mod tests {

@@ -116,6 +116,8 @@ impl Registers {
     }
 }
 
+crate::etat_struct!(Registers { ctrl, mask, io_latch, w, v, t, x, oam_addr } hors {  });
+
 #[cfg(test)]
 mod tests {
     use super::*;

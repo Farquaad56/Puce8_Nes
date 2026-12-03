@@ -246,6 +246,59 @@ impl Cpu {
     }
 }
 
+impl crate::etat::Champ for Cpu {
+    fn etat(&mut self, f: &mut crate::etat::Flux) {
+        let Self {
+            a,
+            x,
+            y,
+            s,
+            pc,
+            p,
+            cycles,
+            jammed,
+            steps,
+            idx,
+            opcode,
+            op,
+            addr,
+            base,
+            ptr,
+            data,
+            crossed,
+            vector,
+            prev_nmi_line,
+            need_nmi,
+            prev_need_nmi,
+            pas_de_sondage,
+            run_irq,
+            prev_run_irq,
+            arrete,
+            lecture_arretee,
+        } = self;
+        crate::etat_champs!(f; a, x, y, s, pc, p, cycles, jammed, idx, opcode, addr, base, ptr,
+            data, crossed, vector, prev_nmi_line, need_nmi, prev_need_nmi, pas_de_sondage,
+            run_irq, prev_run_irq, arrete, lecture_arretee);
+        // La suite de micro-operations est designee par son origine : reset, interruption, opcode.
+        let mut origine: u8 = if *steps == RESET_SEQ {
+            0
+        } else if *steps == INTERRUPT_SEQ {
+            1
+        } else {
+            2
+        };
+        crate::etat::Champ::etat(&mut origine, f);
+        if f.en_lecture() {
+            *steps = match origine {
+                0 => RESET_SEQ,
+                1 => INTERRUPT_SEQ,
+                _ => ported_steps(*opcode),
+            };
+            *op = operations::operation(*opcode);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{exec, Cpu};

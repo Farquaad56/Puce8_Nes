@@ -58,6 +58,8 @@ impl Sweep {
     }
 }
 
+crate::etat_struct!(Sweep { enabled, divider_period, negate, shift, reload, divider } hors {  });
+
 #[cfg(test)]
 mod tests {
     use super::*;

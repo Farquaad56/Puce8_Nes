@@ -40,6 +40,8 @@ impl DecayLatch {
     }
 }
 
+crate::etat_struct!(DecayLatch { value, stamp } hors {  });
+
 #[cfg(test)]
 mod tests {
     use super::*;

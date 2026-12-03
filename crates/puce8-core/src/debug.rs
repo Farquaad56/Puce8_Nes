@@ -146,6 +146,7 @@ mod tests {
     }
 
     impl Mapper for Mem {
+        fn etat(&mut self, _f: &mut crate::etat::Flux) {}
         fn cpu_read(&mut self, _addr: u16) -> Option<u8> {
             None
         }

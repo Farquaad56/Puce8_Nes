@@ -83,6 +83,9 @@ impl Cnrom {
 }
 
 impl Mapper for Cnrom {
+    fn etat(&mut self, f: &mut crate::etat::Flux) {
+        crate::etat::Champ::etat(self, f)
+    }
     fn cpu_read(&mut self, addr: u16) -> Option<u8> {
         self.read_at(addr)
     }
@@ -131,6 +134,8 @@ impl Mapper for Cnrom {
         self.prg_ram[..n].copy_from_slice(&data[..n]);
     }
 }
+
+crate::etat_struct!(Cnrom { chr_bank, prg_ram, chr, mirroring } hors { prg_rom, has_battery });
 
 #[cfg(test)]
 mod tests {

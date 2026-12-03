@@ -73,6 +73,11 @@ fn canal(addr: u16) -> usize {
 }
 
 impl Apu {
+    /// Jette les echantillons pas encore lus (apres un chargement d'etat).
+    pub(crate) fn vider_audio(&mut self) {
+        self.samples.clear();
+    }
+
     pub fn new() -> Self {
         Apu {
             lengths: [LengthCounter::default(); 4],
@@ -284,6 +289,8 @@ impl Apu {
         ]
     }
 }
+
+crate::etat_struct!(Apu { lengths, frame, pulses, triangle, noise, dmc, resampler, filters, cycle, last_4017, frame_irq_clear, dmc_start_delay, dmc_stop_delay, dmc_abandon } hors { record, mixer, samples });
 
 #[cfg(test)]
 mod tests {

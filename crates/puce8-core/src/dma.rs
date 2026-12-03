@@ -43,3 +43,19 @@ pub enum DmcDma {
     /// Cycle get : lecture de l'octet, puis `Apu::dmc_dma_complete`.
     Get(u16),
 }
+
+crate::etat_enum!(OamDma, OamDma::Idle, {
+    0 => Idle,
+    1 => Requested(a),
+    2 => Halt(a),
+    3 => Align(a),
+    4 => Get { page, i },
+    5 => Put { page, i, v },
+});
+crate::etat_enum!(DmcDma, DmcDma::Idle, {
+    0 => Idle,
+    1 => Requested(a),
+    2 => Dummy(a),
+    3 => Align(a),
+    4 => Get(a),
+});

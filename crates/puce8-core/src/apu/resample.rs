@@ -39,6 +39,8 @@ impl Resampler {
     }
 }
 
+crate::etat_struct!(Resampler { step, frac, sum, n } hors {  });
+
 #[cfg(test)]
 mod tests {
     use super::*;

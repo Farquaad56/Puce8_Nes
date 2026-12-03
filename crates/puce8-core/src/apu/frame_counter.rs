@@ -88,6 +88,8 @@ impl FrameCounter {
     }
 }
 
+crate::etat_struct!(FrameCounter { cycle, five_step, inhibit, irq, reset_delay } hors {  });
+
 #[cfg(test)]
 mod tests {
     use super::*;

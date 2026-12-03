@@ -180,6 +180,9 @@ impl Ppu {
     }
 }
 
+crate::etat_struct!(SpriteSlot { pat_lo, pat_hi, attr, x, is_sprite0, actif } hors {  });
+crate::etat_struct!(SpriteLine { slots, count } hors {  });
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,6 +226,7 @@ mod tests {
     }
 
     impl Mapper for Espion {
+        fn etat(&mut self, _f: &mut crate::etat::Flux) {}
         fn cpu_read(&mut self, _addr: u16) -> Option<u8> {
             None
         }

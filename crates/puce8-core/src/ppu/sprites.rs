@@ -329,6 +329,8 @@ impl Ppu {
     }
 }
 
+crate::etat_struct!(SpriteEval { secondary, found, sprite0_in_range, n, copies, premier, m, sec_idx, latch, bus, done, overflow, skip } hors {  });
+
 #[cfg(test)]
 mod tests {
     use super::*;

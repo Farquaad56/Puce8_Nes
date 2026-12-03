@@ -196,6 +196,9 @@ impl Mmc5 {
 }
 
 impl Mapper for Mmc5 {
+    fn etat(&mut self, f: &mut crate::etat::Flux) {
+        crate::etat::Champ::etat(self, f)
+    }
     fn cpu_read(&mut self, addr: u16) -> Option<u8> {
         let v = self.read_at(addr);
         if addr == 0x5204 {
@@ -321,6 +324,8 @@ impl Mapper for Mmc5 {
         self.prg_ram[..n].copy_from_slice(&data[..n]);
     }
 }
+
+crate::etat_struct!(Mmc5 { prg_ram, chr, prg_mode, chr_mode, ram_protect, ex_mode, nt_carte, remplissage_tuile, remplissage_couleur, prg_regs, chr_regs, chr_haut, dernier_jeu_fond, exram, grands_sprites, rendu, phase_sprites, ex_tuile, irq_cible, irq_active, irq_attente, dans_image, ligne, facteurs } hors { prg_rom, has_battery });
 
 #[cfg(test)]
 mod tests {

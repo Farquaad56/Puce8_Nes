@@ -77,6 +77,10 @@ impl Filters {
     }
 }
 
+crate::etat_struct!(HighPass { a, prev_x, prev_y } hors {  });
+crate::etat_struct!(LowPass { b, y } hors {  });
+crate::etat_struct!(Filters { hp90, hp440, lp14k } hors {  });
+
 #[cfg(test)]
 mod tests {
     use super::*;

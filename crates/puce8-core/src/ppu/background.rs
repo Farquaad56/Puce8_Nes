@@ -87,6 +87,8 @@ impl BgShifters {
     }
 }
 
+crate::etat_struct!(BgShifters { pat_lo, pat_hi, at_lo, at_hi } hors {  });
+
 #[cfg(test)]
 mod tests {
     use super::*;

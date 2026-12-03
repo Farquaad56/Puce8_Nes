@@ -51,6 +51,9 @@ impl Nrom {
 }
 
 impl Mapper for Nrom {
+    fn etat(&mut self, f: &mut crate::etat::Flux) {
+        crate::etat::Champ::etat(self, f)
+    }
     fn cpu_read(&mut self, addr: u16) -> Option<u8> {
         // $4020-$5FFF : rien de branche -> open bus (None).
         if (0x4020..=0x7FFF).contains(&addr) {
@@ -104,6 +107,8 @@ impl Mapper for Nrom {
         self.prg_ram[..n].copy_from_slice(&data[..n]);
     }
 }
+
+crate::etat_struct!(Nrom { prg_ram, chr, mirroring } hors { prg_rom, has_battery });
 
 #[cfg(test)]
 mod tests {

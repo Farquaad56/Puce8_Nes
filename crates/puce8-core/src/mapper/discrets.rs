@@ -78,6 +78,9 @@ impl Discret {
 }
 
 impl Mapper for Discret {
+    fn etat(&mut self, f: &mut crate::etat::Flux) {
+        crate::etat::Champ::etat(self, f)
+    }
     fn cpu_read(&mut self, addr: u16) -> Option<u8> {
         self.read_at(addr)
     }
@@ -150,6 +153,8 @@ impl Mapper for Discret {
         self.prg_ram[..n].copy_from_slice(&data[..n]);
     }
 }
+
+crate::etat_struct!(Discret { chr, prg_ram, prg_bank, chr_banks, mirroring } hors { carte, prg_rom, has_battery });
 
 #[cfg(test)]
 mod tests {

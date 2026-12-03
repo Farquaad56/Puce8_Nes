@@ -385,6 +385,8 @@ impl Bus {
     }
 }
 
+crate::etat_struct!(Bus { ram, mapper, ppu, open_bus, bus_interne, cpu_cycles, dma, dmc_dma, oam_pause, halted_addr, relecture_manette, controller, strobe_pending, apu } hors {  });
+
 #[cfg(test)]
 mod tests {
     use super::*;

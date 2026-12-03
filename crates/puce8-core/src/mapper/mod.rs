@@ -76,6 +76,8 @@ pub trait Mapper {
     }
     /// Restaure un etat sauvegarde dans la RAM de batterie.
     fn load_battery_ram(&mut self, _data: &[u8]) {}
+    /// Sauvegarde ou restauration de tout l'etat modifiable (hors ROM).
+    fn etat(&mut self, f: &mut crate::etat::Flux);
 }
 
 /// Octet de la banque `banque` (repliee) de `taille` octets (puissance de 2) a `addr`.
@@ -153,6 +155,30 @@ pub fn create_mapper(cart: Cartridge) -> Result<Box<dyn Mapper>, RomError> {
         69 => Ok(Box::new(fme7::Fme7::new(cart))),
         40 => Ok(Box::new(pirate40::Pirate40::new(cart))),
         n => Err(RomError::Unsupported(format!("mapper {n}"))),
+    }
+}
+
+crate::etat_struct!(ChrMemory { data } hors { writable });
+
+impl crate::etat::Champ for Mirroring {
+    fn etat(&mut self, f: &mut crate::etat::Flux) {
+        use Mirroring::*;
+        const TOUS: [Mirroring; 5] = [
+            Horizontal,
+            Vertical,
+            SingleScreenLower,
+            SingleScreenUpper,
+            FourScreen,
+        ];
+        let mut n = *self as u8;
+        n.etat(f);
+        *self = TOUS[usize::from(n).min(4)];
+    }
+}
+
+impl crate::etat::Champ for Box<dyn Mapper> {
+    fn etat(&mut self, f: &mut crate::etat::Flux) {
+        Mapper::etat(self.as_mut(), f);
     }
 }
 

@@ -118,6 +118,7 @@ mod tests {
     }
 
     impl Mapper for Chr {
+        fn etat(&mut self, _f: &mut crate::etat::Flux) {}
         fn cpu_read(&mut self, _addr: u16) -> Option<u8> {
             None
         }
@@ -240,6 +241,7 @@ mod tests {
     }
 
     impl Mapper for Compteur {
+        fn etat(&mut self, _f: &mut crate::etat::Flux) {}
         fn cpu_read(&mut self, _addr: u16) -> Option<u8> {
             None
         }

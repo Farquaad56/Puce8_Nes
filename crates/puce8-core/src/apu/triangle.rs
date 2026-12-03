@@ -74,6 +74,8 @@ impl Triangle {
     }
 }
 
+crate::etat_struct!(Triangle { control, linear_reload_value, linear, linear_reload, period, timer, step } hors {  });
+
 #[cfg(test)]
 mod tests {
     use super::*;

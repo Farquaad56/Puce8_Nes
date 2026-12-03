@@ -190,6 +190,9 @@ impl Mmc1 {
 }
 
 impl Mapper for Mmc1 {
+    fn etat(&mut self, f: &mut crate::etat::Flux) {
+        crate::etat::Champ::etat(self, f)
+    }
     fn cpu_read(&mut self, addr: u16) -> Option<u8> {
         self.read_at(addr)
     }
@@ -252,6 +255,9 @@ impl Mapper for Mmc1 {
         self.prg_ram[..n].copy_from_slice(&data[..n]);
     }
 }
+
+crate::etat_struct!(Serial { shift, count, cycle, last_write } hors {  });
+crate::etat_struct!(Mmc1 { prg_ram, chr, serial, control, chr0, chr1, prg } hors { prg_rom, has_battery });
 
 #[cfg(test)]
 mod tests {

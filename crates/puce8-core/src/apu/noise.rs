@@ -79,6 +79,8 @@ impl Noise {
     }
 }
 
+crate::etat_struct!(Noise { envelope, mode, period, timer, lfsr } hors {  });
+
 #[cfg(test)]
 mod tests {
     use super::*;
