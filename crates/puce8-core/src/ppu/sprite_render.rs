@@ -10,11 +10,14 @@ pub struct SpriteSlot {
     pub pat_lo: u8,
     pub pat_hi: u8,
     pub attr: u8,
+    /// Compteur avant affichage (charge avec l'abscisse X du sprite).
     pub x: u8,
     pub is_sprite0: bool,
+    /// Compteur arrive a zero : le registre a decalage est affiche et decale.
+    pub actif: bool,
 }
 
-/// Les 8 emplacements d'une ligne ; seuls les `count` premiers sont valides.
+/// Les 8 emplacements d'une ligne ; `count` = nombre de sprites charges (les autres sont vides).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct SpriteLine {
     pub slots: [SpriteSlot; 8],
@@ -35,16 +38,18 @@ pub struct SpritePixel {
 }
 
 impl SpriteLine {
-    /// Composition au x donne : le PREMIER emplacement opaque (ordre 0 a 7) l'emporte.
-    pub fn pixel(&self, x: u8) -> SpritePixel {
+    /// Les compteurs arrives a zero commencent a afficher leur sprite.
+    pub fn activer(&mut self) {
+        for slot in &mut self.slots {
+            slot.actif |= slot.x == 0;
+        }
+    }
+
+    /// Composition du point courant : le PREMIER emplacement actif et opaque (ordre 0 a 7) l'emporte.
+    pub fn courant(&self) -> SpritePixel {
         let mut out = SpritePixel::default();
-        for slot in &self.slots[..usize::from(self.count)] {
-            let dx = i16::from(x) - i16::from(slot.x);
-            if !(0..8).contains(&dx) {
-                continue;
-            }
-            let bit = 7 - dx as u8;
-            let px = (((slot.pat_hi >> bit) & 1) << 1) | ((slot.pat_lo >> bit) & 1);
+        for slot in self.slots.iter().filter(|s| s.actif) {
+            let px = ((slot.pat_hi >> 7) << 1) | (slot.pat_lo >> 7);
             if px == 0 {
                 continue; // transparent : l'emplacement suivant peut gagner
             }
@@ -58,6 +63,26 @@ impl SpriteLine {
             }
         }
         out
+    }
+
+    /// Fin d'un point 1-256 : les compteurs avancent toujours (meme rendu coupe),
+    /// les registres des sprites affiches ne se decalent qu'avec le rendu.
+    pub fn avancer(&mut self, rendu: bool) {
+        for slot in &mut self.slots {
+            if !slot.actif {
+                slot.x = slot.x.saturating_sub(1);
+            } else if rendu {
+                slot.pat_lo <<= 1;
+                slot.pat_hi <<= 1;
+            }
+        }
+    }
+
+    /// Point 339 avec rendu actif : les compteurs repartent en comptage.
+    pub fn armer(&mut self) {
+        for slot in &mut self.slots {
+            slot.actif = false;
+        }
     }
 }
 
@@ -101,7 +126,7 @@ impl Ppu {
     /// Ligne pre-render : sprites de la ligne 0 tires de l'ancienne OAM secondaire.
     pub(super) fn sprite_fetch_dot(&mut self, mapper: &mut dyn Mapper) {
         let (line, dot) = (self.line, self.point);
-        if self.regs.mask & 0x18 == 0
+        if !self.rendu_retarde[2]
             || !(line <= 239 || line == self.pre_render_line)
             || !(257..=320).contains(&dot)
         {
@@ -119,8 +144,9 @@ impl Ppu {
         let height = self.sprite_height();
         let row = line.wrapping_sub(u16::from(y)) & (height - 1);
         // La pre-render compare avec (ligne & $FF) : un sprite hors plage reste transparent.
-        let visible = line != self.pre_render_line
-            || super::sprites::SpriteEval::in_range(line & 0xFF, y, height);
+        let visible = i < usize::from(found)
+            && (line != self.pre_render_line
+                || super::sprites::SpriteEval::in_range(line & 0xFF, y, height));
         let addr = sprite_pattern_addr(tile, row, attr, height, self.regs.ctrl);
         match (dot - 257) % 8 {
             0 | 2 => {
@@ -153,7 +179,7 @@ impl Ppu {
         if mask & 0x10 == 0 || (x < 8 && mask & 0x04 == 0) {
             return SpritePixel::default();
         }
-        self.sprite_line.pixel(x as u8)
+        self.sprite_line.courant()
     }
 }
 
@@ -335,7 +361,30 @@ mod tests {
             attr,
             x,
             is_sprite0: sprite0,
+            actif: false,
         }
+    }
+
+    /// Pixel affiche a l'abscisse x, en partant du debut de la ligne.
+    fn a(mut l: SpriteLine, x: u8) -> SpritePixel {
+        for _ in 0..x {
+            l.activer();
+            l.avancer(true);
+        }
+        l.activer();
+        l.courant()
+    }
+
+    #[test]
+    fn compteur_sans_rendu_mais_pas_le_decalage() {
+        let mut l = SpriteLine::default();
+        l.slots[0] = plein(2, 0, false);
+        for _ in 0..20 {
+            l.activer();
+            l.avancer(false);
+        }
+        assert!(l.slots[0].actif);
+        assert_eq!(l.slots[0].pat_lo, 0xFF);
     }
 
     #[test]
@@ -343,11 +392,11 @@ mod tests {
         let mut l = SpriteLine::default();
         l.slots[0] = plein(100, 0x02, false);
         l.count = 1;
-        assert_eq!(l.pixel(99).px, 0);
-        assert_eq!(l.pixel(100).px, 1);
-        assert_eq!(l.pixel(107).px, 1);
-        assert_eq!(l.pixel(108).px, 0);
-        assert_eq!(l.pixel(100).pal, 2);
+        assert_eq!(a(l, 99).px, 0);
+        assert_eq!(a(l, 100).px, 1);
+        assert_eq!(a(l, 107).px, 1);
+        assert_eq!(a(l, 108).px, 0);
+        assert_eq!(a(l, 100).pal, 2);
     }
 
     #[test]
@@ -356,7 +405,7 @@ mod tests {
         l.slots[0] = plein(100, 0x01, true); // sprite 0, palette 1
         l.slots[1] = plein(100, 0x02, false); // palette 2
         l.count = 2;
-        let p = l.pixel(103);
+        let p = a(l, 103);
         assert_eq!((p.px, p.pal), (1, 1)); // l'emplacement 0 est visible
         assert!(p.sprite0);
     }
@@ -370,21 +419,14 @@ mod tests {
             attr: 0x01,
             x: 100,
             is_sprite0: true,
+            actif: false,
         };
         l.slots[1] = plein(100, 0x23, false); // derriere le fond, palette 3
         l.count = 2;
-        let p = l.pixel(101); // colonne 1 : emplacement 0 transparent
+        let p = a(l, 101); // colonne 1 : emplacement 0 transparent
         assert_eq!((p.px, p.pal, p.behind), (1, 3, true));
         assert!(!p.sprite0); // le sprite 0 n'est pas opaque ici
-        assert!(l.pixel(105).sprite0);
-    }
-
-    #[test]
-    fn count_limite_les_emplacements() {
-        let mut l = SpriteLine::default();
-        l.slots[3] = plein(10, 0, false);
-        l.count = 3; // l'emplacement 3 est ignore
-        assert_eq!(l.pixel(12).px, 0);
+        assert!(a(l, 105).sprite0);
     }
 
     // ---------- E21b2 : sprites dans le framebuffer ----------

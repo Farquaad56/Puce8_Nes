@@ -25,6 +25,16 @@ impl Ppu {
             let couleur = self.couleur_pixel(x);
             self.framebuffer[usize::from(line) * 256 + x] = couleur;
         }
+        if line <= 239 || line == self.pre_render_line {
+            let rendu = self.rendu_retarde[2];
+            if (1..=256).contains(&dot) {
+                self.sprite_line.avancer(rendu);
+                self.sprite_line.activer(); // etat vu par le point suivant
+            } else if dot == 339 && rendu {
+                self.sprite_line.armer();
+                self.sprite_line.activer();
+            }
+        }
     }
 
     /// Pixel du fond (couleur 0-3, palette 0-3) au x donne, apres masquage

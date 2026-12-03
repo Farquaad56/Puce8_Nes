@@ -1053,6 +1053,22 @@ mod tests_2002_sprites {
     use super::*;
 
     #[test]
+    fn point_339_rearme_les_sprites_seulement_avec_rendu() {
+        let bus = crate::bus::Bus::for_test_with_prg(&[0xEA]);
+        let mut mapper = bus.mapper;
+        for (rendu, actif) in [(false, true), (true, false)] {
+            let mut ppu = Ppu::new();
+            ppu.line = 10;
+            ppu.point = 338;
+            ppu.rendu_retarde = [rendu; 3];
+            ppu.sprite_line.slots[0].x = 80;
+            ppu.sprite_line.slots[0].actif = true;
+            ppu.tick(mapper.as_mut());
+            assert_eq!(ppu.sprite_line.slots[0].actif, actif, "rendu = {rendu}");
+        }
+    }
+
+    #[test]
     fn pipeline_fond_voit_2001_en_retard() {
         let bus = crate::bus::Bus::for_test_with_prg(&[0xEA]);
         let mut mapper = bus.mapper;
