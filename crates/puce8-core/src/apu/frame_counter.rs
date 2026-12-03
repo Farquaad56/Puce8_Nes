@@ -30,15 +30,15 @@ impl FrameCounter {
         Self::default()
     }
 
-    /// W $4017. `cycle_pair` : parite du cycle CPU de l'ecriture (remise a zero 3 cycles
-    /// plus tard si pair, 4 sinon ; reglage fin en E35).
+    /// W $4017. `cycle_pair` : parite du cycle CPU de l'ecriture (remise a zero 4 cycles
+    /// plus tard si pair, 3 sinon ; reglage fin en E35).
     pub fn write(&mut self, v: u8, cycle_pair: bool) {
         self.five_step = v & 0x80 != 0;
         self.inhibit = v & 0x40 != 0;
         if self.inhibit {
             self.irq = false;
         }
-        self.reset_delay = if cycle_pair { 3 } else { 4 };
+        self.reset_delay = if cycle_pair { 4 } else { 3 };
     }
 
     fn set_irq(&mut self) {
@@ -136,7 +136,7 @@ mod tests {
     #[test]
     fn mode1_pas_d_irq() {
         let mut fc = FrameCounter::new();
-        fc.write(0x80, true); // mode 5 pas, cycle pair : remise a zero 3 cycles plus tard
+        fc.write(0x80, false); // mode 5 pas, cycle impair : remise a zero 3 cycles plus tard
         assert_eq!(jouer(&mut fc, 2), (0, 0));
         assert_eq!(jouer(&mut fc, 1), (1, 1)); // quart + demi immediats
         assert_eq!(jouer(&mut fc, 37282), (4, 2)); // 7457, 14913, 22371, 37281
@@ -144,9 +144,9 @@ mod tests {
     }
 
     #[test]
-    fn delai_impair() {
+    fn delai_pair() {
         let mut fc = FrameCounter::new();
-        fc.write(0x80, false); // cycle impair : 4 cycles
+        fc.write(0x80, true); // cycle pair : 4 cycles
         assert_eq!(jouer(&mut fc, 3), (0, 0));
         assert_eq!(jouer(&mut fc, 1), (1, 1));
     }
