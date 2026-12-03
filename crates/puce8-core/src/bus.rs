@@ -191,6 +191,12 @@ impl Bus {
     }
 
     pub fn poll_dmc_dma(&mut self) {
+        if self.apu.take_dmc_abandon() {
+            // Abandon possible seulement avant l'arret ou pendant le premier cycle.
+            if matches!(self.dmc_dma, DmcDma::Requested(_) | DmcDma::Dummy(_)) {
+                self.dmc_dma = DmcDma::Idle;
+            }
+        }
         if self.dmc_dma == DmcDma::Idle {
             if let Some(a) = self.apu.dmc_dma_request() {
                 self.dmc_dma = DmcDma::Requested(a);
@@ -382,6 +388,25 @@ impl Bus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dmc_dma_abandonnee_seulement_au_premier_cycle() {
+        for (avant, apres) in [
+            (DmcDma::Requested(0xC000), DmcDma::Idle),
+            (DmcDma::Dummy(0xC000), DmcDma::Idle),
+            (DmcDma::Align(0xC000), DmcDma::Align(0xC000)),
+            (DmcDma::Get(0xC000), DmcDma::Get(0xC000)),
+        ] {
+            let mut bus = Bus::for_test_with_prg(&[0xA9]);
+            bus.write(0x4015, 0x00);
+            for _ in 0..4 {
+                bus.apu.tick();
+            }
+            bus.dmc_dma = avant;
+            bus.poll_dmc_dma();
+            assert_eq!(bus.dmc_dma, apres);
+        }
+    }
 
     #[test]
     fn ram_miroirs() {

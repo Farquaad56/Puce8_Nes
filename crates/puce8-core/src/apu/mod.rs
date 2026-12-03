@@ -55,6 +55,10 @@ pub struct Apu {
     frame_irq_clear: bool,
     /// Cycles avant que le DMC active par $4015 puisse demander sa DMA (0 = aucun delai).
     dmc_start_delay: u8,
+    /// Cycles avant que l'arret du DMC demande par $4015 prenne effet (0 = rien en attente).
+    dmc_stop_delay: u8,
+    /// L'arret vient de prendre effet : la DMC DMA en cours doit etre abandonnee.
+    dmc_abandon: bool,
 }
 
 impl Default for Apu {
@@ -86,6 +90,8 @@ impl Apu {
             last_4017: 0,
             frame_irq_clear: false,
             dmc_start_delay: 0,
+            dmc_stop_delay: 0,
+            dmc_abandon: false,
         }
     }
 
@@ -96,6 +102,13 @@ impl Apu {
         self.noise.clock_timer();
         self.dmc.clock_timer();
         self.dmc_start_delay = self.dmc_start_delay.saturating_sub(1);
+        if self.dmc_stop_delay > 0 {
+            self.dmc_stop_delay -= 1;
+            if self.dmc_stop_delay == 0 {
+                self.dmc.set_enabled(false);
+                self.dmc_abandon = true;
+            }
+        }
         if self.cycle.is_multiple_of(2) {
             for p in &mut self.pulses {
                 p.clock_timer(); // les pulses avancent 1 cycle CPU sur 2
@@ -185,7 +198,12 @@ impl Apu {
             l.set_enabled(v & (1 << i) != 0);
         }
         let demarre = v & 0x10 != 0 && self.dmc.remaining == 0;
-        self.dmc.set_enabled(v & 0x10 != 0);
+        if v & 0x10 != 0 {
+            self.dmc_stop_delay = 0;
+            self.dmc.set_enabled(true);
+        } else {
+            self.dmc_stop_delay = if self.cycle.is_multiple_of(2) { 4 } else { 3 };
+        }
         if demarre {
             // La DMA de demarrage attend 4 ou 3 cycles selon la parite de l'ecriture.
             self.dmc_start_delay = if self.cycle.is_multiple_of(2) { 4 } else { 3 };
@@ -202,7 +220,7 @@ impl Apu {
             .enumerate()
             .fold(0u8, |s, (i, l)| s | (u8::from(l.active()) << i));
         longueurs
-            | (u8::from(self.dmc.remaining > 0) << 4)
+            | (u8::from(self.dmc.remaining > 0 && self.dmc_stop_delay == 0) << 4)
             | (u8::from(self.frame.irq) << 6)
             | (u8::from(self.dmc.irq) << 7)
     }
@@ -231,6 +249,11 @@ impl Apu {
             return None;
         }
         self.dmc.dma_request()
+    }
+
+    /// Vrai une seule fois quand un arret du DMC prend effet.
+    pub fn take_dmc_abandon(&mut self) -> bool {
+        std::mem::take(&mut self.dmc_abandon)
     }
 
     /// Octet lu par la DMC DMA.
@@ -267,6 +290,21 @@ mod tests {
         for _ in 0..n {
             apu.tick();
         }
+    }
+
+    #[test]
+    fn arret_du_dmc_retarde() {
+        let mut a = Apu::new();
+        a.write_status(0x10);
+        a.write_status(0x00);
+        assert_eq!(a.peek_status() & 0x10, 0); // $4015 le montre tout de suite
+        let mut n = 0;
+        while !a.take_dmc_abandon() {
+            a.tick();
+            n += 1;
+        }
+        assert!(n == 3 || n == 4);
+        assert_eq!(a.dmc.remaining, 0);
     }
 
     #[test]

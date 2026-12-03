@@ -151,7 +151,10 @@ impl Dmc {
         } else {
             self.current_addr + 1
         };
-        self.remaining = self.remaining.saturating_sub(1);
+        if self.remaining == 0 {
+            return; // lecture finie apres un arret par $4015 : ni boucle ni IRQ
+        }
+        self.remaining -= 1;
         if self.remaining == 0 {
             if self.looping {
                 self.restart();
@@ -249,6 +252,17 @@ mod tests {
         assert_eq!(d.remaining, 1); // redemarre
         assert_eq!(d.current_addr, 0xC000);
         assert!(!d.irq); // pas d'IRQ en boucle
+    }
+
+    #[test]
+    fn lecture_apres_arret_sans_boucle() {
+        let mut d = Dmc::new();
+        d.write(0x4010, 0xC0);
+        d.set_enabled(true);
+        d.set_enabled(false);
+        d.dma_complete(0);
+        assert_eq!(d.remaining, 0);
+        assert!(!d.irq);
     }
 
     #[test]
