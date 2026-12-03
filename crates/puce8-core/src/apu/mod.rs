@@ -101,6 +101,9 @@ impl Apu {
         self.triangle.clock_timer(self.lengths[2].active());
         self.noise.clock_timer();
         self.dmc.clock_timer();
+        if self.dmc.take_fantome() {
+            self.dmc_stop_delay = 2; // la demande fantome est annulee aussitot
+        }
         self.dmc_start_delay = self.dmc_start_delay.saturating_sub(1);
         if self.dmc_stop_delay > 0 {
             self.dmc_stop_delay -= 1;

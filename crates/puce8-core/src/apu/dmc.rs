@@ -33,6 +33,10 @@ pub struct Dmc {
     silence: bool,
     /// Drapeau d'IRQ du DMC ($4015 bit 7).
     pub irq: bool,
+    /// Cycles restant pendant lesquels une lecture vient de finir (echantillon d'un octet sans boucle).
+    lecture_fraiche: u8,
+    /// Demande fantome : a abandonner par l'APU.
+    fantome: bool,
 }
 
 impl Default for Dmc {
@@ -58,6 +62,8 @@ impl Dmc {
             bits: 8,
             silence: true,
             irq: false,
+            lecture_fraiche: 0,
+            fantome: false,
         }
     }
 
@@ -80,11 +86,21 @@ impl Dmc {
 
     /// Un cycle CPU : fin de periode -> un bit de l'unite de sortie.
     pub fn clock_timer(&mut self) {
+        let age = self.lecture_fraiche;
+        let fraiche = age > 0;
+        self.lecture_fraiche = self.lecture_fraiche.saturating_sub(1);
+        let plein = self.buffer.is_some();
         if self.timer == 0 {
             self.timer = self.rate.saturating_sub(1);
             self.clock_output();
         } else {
             self.timer -= 1;
+        }
+        // Buffer vide juste apres la lecture : le lecteur redemande brievement un octet.
+        if fraiche && plein && self.buffer.is_none() && self.remaining == 0 {
+            self.restart();
+            self.fantome = age <= 2; // plus tard : abandonnee ; plus tot : DMA complete
+            self.lecture_fraiche = 0;
         }
     }
 
@@ -134,6 +150,11 @@ impl Dmc {
         }
     }
 
+    /// Vrai une seule fois apres une demande fantome.
+    pub fn take_fantome(&mut self) -> bool {
+        std::mem::take(&mut self.fantome)
+    }
+
     /// Adresse a lire : buffer vide et octets restants (sinon None).
     pub fn dma_request(&self) -> Option<u16> {
         if self.buffer.is_none() && self.remaining > 0 {
@@ -155,6 +176,9 @@ impl Dmc {
             return; // lecture finie apres un arret par $4015 : ni boucle ni IRQ
         }
         self.remaining -= 1;
+        if self.sample_len == 1 && !self.looping {
+            self.lecture_fraiche = 4;
+        }
         if self.remaining == 0 {
             if self.looping {
                 self.restart();
@@ -252,6 +276,32 @@ mod tests {
         assert_eq!(d.remaining, 1); // redemarre
         assert_eq!(d.current_addr, 0xC000);
         assert!(!d.irq); // pas d'IRQ en boucle
+    }
+
+    /// Echantillon d'un octet sans boucle, lu `avant` cycles avant la fin du registre de sortie.
+    fn lu_avant_rechargement(avant: u16) -> Dmc {
+        let mut d = Dmc::new();
+        d.write(0x4013, 0x00);
+        d.bits = 1;
+        d.timer = avant - 1;
+        d.set_enabled(true);
+        d.dma_complete(0);
+        for _ in 0..avant {
+            d.clock_timer();
+        }
+        d
+    }
+
+    #[test]
+    fn rechargement_juste_apres_la_lecture() {
+        let mut d = lu_avant_rechargement(1);
+        assert_eq!(d.remaining, 1); // DMA complete
+        assert!(!d.take_fantome());
+        let mut d = lu_avant_rechargement(3);
+        assert_eq!(d.remaining, 1);
+        assert!(d.take_fantome()); // DMA aussitot abandonnee
+        let d = lu_avant_rechargement(5);
+        assert_eq!(d.remaining, 0); // trop tard : rien
     }
 
     #[test]
