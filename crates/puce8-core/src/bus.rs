@@ -194,7 +194,15 @@ impl Bus {
             // Cycle d'alignement. SIMPLIFICATION: aucun acces bus (revu en E36).
             OamDma::Align(p) => OamDma::Get { page: p, i: 0 },
             OamDma::Get { page, i } => {
-                let v = self.read(u16::from(page) << 8 | u16::from(i));
+                let a = u16::from(page) << 8 | u16::from(i);
+                // Les registres APU ne repondent que si le CPU est arrete sur $4000-$401F.
+                let v = if (0x4000..=0x401F).contains(&a)
+                    && !matches!(self.halted_addr, Some(0x4000..=0x401F))
+                {
+                    self.open_bus
+                } else {
+                    self.read(a)
+                };
                 OamDma::Put { page, i, v }
             }
             OamDma::Put { page, i, v } => {
@@ -511,6 +519,17 @@ mod tests {
             bus.apu.tick();
         }
         assert_eq!(bus.peek(0x4015) & 0x40, 0);
+    }
+
+    #[test]
+    fn dma_oam_sans_registres_apu() {
+        let mut bus = Bus::for_test_with_prg(&[0xEA]);
+        bus.open_bus = 0x5A;
+        bus.dma.request_oam(0x40);
+        while bus.dma_halts_cpu(true) {
+            bus.dma_tick();
+        }
+        assert_eq!(bus.ppu.oam[0x15], 0x5A); // pas de lecture de 4015
     }
 
     #[test]
