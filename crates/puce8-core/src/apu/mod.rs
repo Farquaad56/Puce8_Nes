@@ -187,8 +187,8 @@ impl Apu {
         let demarre = v & 0x10 != 0 && self.dmc.remaining == 0;
         self.dmc.set_enabled(v & 0x10 != 0);
         if demarre {
-            // La DMA de demarrage attend 2 cycles (ecriture sur un get) ou 3 (sur un put).
-            self.dmc_start_delay = if self.cycle.is_multiple_of(2) { 2 } else { 3 };
+            // La DMA de demarrage attend 4 ou 3 cycles selon la parite de l'ecriture.
+            self.dmc_start_delay = if self.cycle.is_multiple_of(2) { 4 } else { 3 };
         }
         self.dmc.irq = false;
     }
@@ -422,7 +422,7 @@ mod tests {
 
     #[test]
     fn dmc_delai_selon_parite() {
-        for (avance, delai) in [(0, 2), (1, 3)] {
+        for (avance, delai) in [(0, 4), (1, 3)] {
             let mut apu = Apu::new();
             ticks(&mut apu, avance);
             apu.write_register(0x4015, 0x10);
