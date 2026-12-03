@@ -345,7 +345,12 @@ impl Ppu {
             // $2004 : renvoie oam[oam_addr] sans increment ; masque a $E3 sur les attributs.
             return self.read_oam();
         }
-        let value = self.regs.read(r as u8, self.vblank) | self.status_sprites(r); // E20b2
+        let mut value = self.regs.read(r as u8, self.vblank) | self.status_sprites(r); // E20b2
+                                                                                       // Les drapeaux sprites sont lus a la FIN de l'acces, le VBlank au debut : si leur
+                                                                                       // effacement tombe pendant la lecture, ils sont deja a 0.
+        if r == 2 && self.line == self.pre_render_line && self.point == 0 {
+            value &= !0x60;
+        }
         if r == 2 {
             match (self.line, self.point) {
                 // $2002 lu un point avant le VBlank : lit 0 et le drapeau ne sera pas
@@ -1030,5 +1035,23 @@ mod tests {
         tick_to(&mut ppu, &mut bus, (261, 1)); // fin du 1er VBlank
         ppu.cpu_write_register(0, 0x80, &mut (*bus.mapper));
         assert_eq!(ppu.regs.ctrl, 0x80);
+    }
+}
+
+#[cfg(test)]
+mod tests_2002_sprites {
+    use super::*;
+
+    #[test]
+    fn drapeaux_sprites_effaces_pendant_la_lecture() {
+        let bus = crate::bus::Bus::for_test_with_prg(&[0xEA]);
+        let mut mapper = bus.mapper;
+        let mut ppu = Ppu::new();
+        ppu.vblank = true;
+        ppu.sprite0_hit = true;
+        ppu.sprite_overflow = true;
+        ppu.line = ppu.pre_render_line;
+        ppu.point = 0; // l'effacement tombe au point suivant, pendant la lecture
+        assert_eq!(ppu.cpu_read_register(2, mapper.as_mut()) & 0xE0, 0x80);
     }
 }
