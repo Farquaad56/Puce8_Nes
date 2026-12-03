@@ -77,6 +77,8 @@ pub struct Ppu {
     /// Rendu actif apres chacun des 3 derniers points : le pipeline du fond et le saut
     /// du point impair voient une ecriture de $2001 avec retard.
     rendu_retarde: [bool; 3],
+    /// Seconde ecriture de $2006 pendant le rendu : (points restants, nouvelle valeur de v).
+    v_differe: Option<(u8, u16)>,
 }
 
 impl Default for Ppu {
@@ -122,6 +124,7 @@ impl Ppu {
             lines: region.scanlines() as u16,
             odd_skip: region.odd_frame_skip(),
             rendu_retarde: [false; 3],
+            v_differe: None,
         }
     }
 
@@ -158,6 +161,7 @@ impl Ppu {
             }
             _ => {}
         }
+        self.appliquer_v_differe(mapper);
         self.render_dot(); // E18c3 : decalage/rechargement puis pixel
         self.bg_fetch(mapper); // E18b : fetchs de fond du point courant (si rendu actif)
         self.sprite_eval_dot(); // E20a2 : evaluation des sprites (ligne suivante)
@@ -235,6 +239,28 @@ impl Ppu {
         let value = self.ppu_read(addr, mapper);
         mapper.notify_ppu_address(addr);
         value
+    }
+
+    /// Fait aboutir la seconde ecriture de $2006 faite pendant le rendu. Si v change entre
+    /// l'adressage et la lecture d'un octet de nametable, la lecture se fait a une adresse
+    /// hybride : partie haute tiree du nouveau v, octet bas garde par le verrou d'adresse.
+    fn appliquer_v_differe(&mut self, mapper: &mut dyn Mapper) {
+        let Some((reste, v)) = self.v_differe else {
+            return;
+        };
+        if reste > 1 {
+            self.v_differe = Some((reste - 1, v));
+            return;
+        }
+        self.v_differe = None;
+        let ancien = self.regs.v;
+        self.regs.v = v;
+        mapper.notify_ppu_address(v);
+        let dans_un_fetch = matches!(self.point, 1..=256 | 321..=336);
+        if self.oam_busy() && dans_un_fetch && self.point % 8 == 2 {
+            let adresse = 0x2000 | (v & 0x0F00) | (ancien & 0x00FF);
+            self.nt_latch = self.read_bg(adresse, mapper);
+        }
     }
 
     /// Image impaire avec rendu actif 2 points plus tot.
@@ -424,9 +450,16 @@ impl Ppu {
         }
         // Deuxieme ecriture $2006 : notifier le mapper avec la nouvelle adresse v.
         let second_2006 = r == 6 && self.regs.w;
+        let ancien_v = self.regs.v;
         self.regs.write(r as u8, v);
         if second_2006 {
-            mapper.notify_ppu_address(self.regs.v);
+            if self.oam_busy() {
+                // Pendant le rendu, v ne change que quelques points plus tard.
+                self.v_differe = Some((3, self.regs.v));
+                self.regs.v = ancien_v;
+            } else {
+                mapper.notify_ppu_address(self.regs.v);
+            }
         }
     }
 
@@ -960,6 +993,26 @@ mod tests {
         ppu.cpu_write_register(0x2006, 0x50, &mut m); // v = $3050
         ppu.cpu_write_register(0x2007, 0xEF, &mut m);
         assert_eq!(ppu.ciram[0x50], 0xEF); // $3050 est un miroir de $2050
+    }
+
+    #[test]
+    fn ecriture_2006_au_milieu_d_un_fetch_donne_une_adresse_hybride() {
+        let mut ppu = Ppu::new();
+        ppu.line = 10;
+        ppu.point = 7;
+        ppu.regs.mask = 0x18;
+        ppu.rendu_retarde = [true; 3];
+        ppu.regs.v = 0x2C19;
+        let mut espion = Espion { addrs: Vec::new() };
+        ppu.cpu_write_register(0x2006, 0x2F, &mut espion);
+        ppu.cpu_write_register(0x2006, 0x00, &mut espion);
+        assert_eq!(ppu.regs.v, 0x2C19); // pas encore change
+        for _ in 0..3 {
+            ppu.tick(&mut espion);
+        }
+        assert_eq!(ppu.regs.v, 0x2F00);
+        // coarse X avance au point 8 : octet bas $1A garde, partie haute du nouveau v.
+        assert!(espion.addrs.contains(&0x2F1A));
     }
 
     /// E18b : une ligne visible complete -> motif NT, AT, BG lo, BG hi ; 34 fetchs de tuile ;
