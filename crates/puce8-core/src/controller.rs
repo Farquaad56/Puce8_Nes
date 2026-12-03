@@ -191,12 +191,20 @@ mod tests {
         nes
     }
 
+    /// Strobe 1 puis 0, chacun tenu 2 cycles pour passer par un cycle get.
+    fn strobe(nes: &mut Nes) {
+        for v in [1, 0] {
+            nes.bus.write(0x4016, v);
+            nes.tick();
+            nes.tick();
+        }
+    }
+
     #[test]
     fn bus_ordre_bits() {
         let mut nes = machine(&[]);
         nes.set_buttons(0, BTN_A | BTN_START);
-        nes.bus.write(0x4016, 1);
-        nes.bus.write(0x4016, 0);
+        strobe(&mut nes);
         let bits: Vec<u8> = (0..9).map(|_| nes.bus.read(0x4016) & 1).collect();
         assert_eq!(bits, vec![1, 0, 0, 1, 0, 0, 0, 0, 1]);
     }
@@ -205,8 +213,7 @@ mod tests {
     fn bus_manette_2() {
         let mut nes = machine(&[]);
         nes.set_buttons(1, BTN_B);
-        nes.bus.write(0x4016, 1);
-        nes.bus.write(0x4016, 0);
+        strobe(&mut nes);
         assert_eq!(nes.bus.read(0x4017) & 1, 0); // A
         assert_eq!(nes.bus.read(0x4017) & 1, 1); // B
         assert_eq!(nes.peek(0x4017) & 1, 0); // Select, sans decalage

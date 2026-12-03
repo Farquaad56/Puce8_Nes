@@ -57,6 +57,7 @@ impl Nes {
         self.bus.mapper.cpu_cycle();
         self.bus.apu.tick(); // E30c1
         self.bus.poll_dmc_dma(); // E33b2
+        self.bus.apply_strobe();
         self.bus.cpu_cycles += 1;
     }
 

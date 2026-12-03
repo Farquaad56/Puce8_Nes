@@ -30,6 +30,8 @@ pub struct Bus {
     oam_pause: bool,
     /// Manettes standard $4016/$4017 (E24a2).
     pub controller: Controller,
+    /// Valeur ecrite en $4016, pas encore vue par les manettes (attend un cycle get).
+    strobe_pending: Option<u8>,
     /// APU $4000-$4017 (E30c1).
     pub apu: Apu,
 }
@@ -51,6 +53,7 @@ impl Bus {
             dmc_dma: DmcDma::Idle,
             oam_pause: false,
             controller: Controller::new(),
+            strobe_pending: None,
             apu: Apu::new(),
         }
     }
@@ -109,6 +112,17 @@ impl Bus {
     }
 
     /// Demande une DMC DMA si le lecteur du DMC attend un octet (appele a chaque cycle par Nes::tick, E33b2).
+    /// Les manettes voient la derniere valeur de $4016 au passage get -> put : tout de suite
+    /// pour une ecriture sur un cycle get, a la fin du cycle suivant pour une ecriture sur un put.
+    /// Un strobe d'un seul cycle commence sur un cycle put est donc perdu.
+    pub fn apply_strobe(&mut self) {
+        if self.cpu_cycles % 2 == GET_PARITY {
+            if let Some(v) = self.strobe_pending.take() {
+                self.controller.write(v);
+            }
+        }
+    }
+
     pub fn poll_dmc_dma(&mut self) {
         if self.dmc_dma == DmcDma::Idle {
             if let Some(a) = self.apu.dmc_dma_request() {
@@ -236,7 +250,8 @@ impl CpuBus for Bus {
             }
             // E24a2 : strobe des deux manettes ($4017 en ecriture = APU, plus tard).
             0x4016 => {
-                self.controller.write(value);
+                self.strobe_pending = Some(value);
+                self.apply_strobe();
                 self.open_bus = value;
             }
             // E30c1 : registres APU ($4014 = DMA et $4016 = manettes sont traites au-dessus).
@@ -346,6 +361,31 @@ mod tests {
         assert_ne!(cart.tv_system, TvSystem::Pal);
         let bus = Bus::with_ppu(cart).unwrap();
         assert_eq!(bus.ppu.pre_render_line, 261); // PPU en region NTSC (defaut)
+    }
+
+    /// Strobe d'un seul cycle (1 puis 0) commence au cycle `debut` ; renvoie le 1er bit lu
+    /// avec le bouton A enfonce (1 = manette chargee, 0 = strobe perdu).
+    fn strobe_un_cycle(debut: u64) -> u8 {
+        let mut bus = Bus::for_test_with_prg(&[0xEA]);
+        bus.controller.set_buttons(0, 0x01);
+        for cycle in debut..debut + 3 {
+            bus.cpu_cycles = cycle;
+            if cycle < debut + 2 {
+                bus.write(0x4016, u8::from(cycle == debut));
+            }
+            bus.apply_strobe();
+        }
+        bus.read(0x4016) & 1
+    }
+
+    #[test]
+    fn strobe_un_cycle_depuis_un_get() {
+        assert_eq!(strobe_un_cycle(0), 1);
+    }
+
+    #[test]
+    fn strobe_un_cycle_depuis_un_put_perdu() {
+        assert_eq!(strobe_un_cycle(1), 0);
     }
 
     #[test]
