@@ -87,6 +87,11 @@ pub struct Cpu {
     pub(crate) pas_de_sondage: bool,
     pub(crate) run_irq: bool,
     pub(crate) prev_run_irq: bool,
+
+    /// Une DMA arrete le CPU avant le cycle a venir.
+    arrete: bool,
+    /// Le dernier cycle execute a ete retarde par une DMA (SHA/SHX/SHY/SHS).
+    pub(crate) lecture_arretee: bool,
 }
 
 impl Default for Cpu {
@@ -121,6 +126,8 @@ impl Cpu {
             prev_nmi_line: false,
             need_nmi: false,
             prev_need_nmi: false,
+            arrete: false,
+            lecture_arretee: false,
             pas_de_sondage: false,
             run_irq: false,
             prev_run_irq: false,
@@ -168,6 +175,7 @@ impl Cpu {
             }
         }
         self.cycles += 1;
+        self.lecture_arretee = std::mem::take(&mut self.arrete);
         self.sample_irq(bus);
     }
 
@@ -205,6 +213,11 @@ impl Cpu {
         let mut espion = Espion::default();
         self.clone().tick_access(&mut espion);
         espion.0
+    }
+
+    /// La DMA prend ce cycle : le prochain cycle du CPU est retarde.
+    pub fn arreter(&mut self) {
+        self.arrete = true;
     }
 
     /// Debut de sequence NMI/IRQ (E12a) : 1er cycle = R*(PC), a la place de la lecture
@@ -394,6 +407,24 @@ mod tests {
         assert_eq!(cpu.pc, 0x8005);
         cpu.step_instruction(&mut bus); // l'instruction suivante passe avant l'IRQ
         assert_eq!(cpu.pc, 0x8006);
+    }
+
+    #[test]
+    fn shx_retarde_par_dma_n_est_pas_masque() {
+        use super::CpuBus;
+        let mut bus = TestBus::new();
+        bus.set_vector(0xFFFC, 0x8000);
+        bus.load(0x8000, &[0xA2, 0xFF, 0x9E, 0x00, 0x03]); // LDX #$FF ; SHX $0300,Y
+        let mut cpu = Cpu::new();
+        run_reset(&mut cpu, &mut bus);
+        cpu.step_instruction(&mut bus);
+        for _ in 0..3 {
+            cpu.tick(&mut bus); // opcode, adresse basse, adresse haute
+        }
+        cpu.arreter(); // la DMA retarde la lecture factice
+        cpu.tick(&mut bus);
+        cpu.tick(&mut bus); // ecriture
+        assert_eq!(bus.read(0x0300), 0xFF); // sans DMA : $FF & $04 = $04
     }
 
     #[test]

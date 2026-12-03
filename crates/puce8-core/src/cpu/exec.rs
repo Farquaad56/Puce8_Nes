@@ -502,11 +502,16 @@ impl super::Cpu {
     /// (adresse avant indexation) ; valeur ecrite = reg & (H + 1) ; si franchissement,
     /// l'octet haut d'addr est corrige par la valeur ecrite.
     fn unstable_store(&mut self, reg: u8) -> u8 {
-        let v = reg & ((self.base >> 8) as u8).wrapping_add(1);
+        let masque = reg & ((self.base >> 8) as u8).wrapping_add(1);
         if self.crossed {
-            self.addr = (u16::from(v) << 8) | (self.addr & 0x00FF);
+            self.addr = (u16::from(masque) << 8) | (self.addr & 0x00FF);
         }
-        v
+        // DMA pendant la lecture factice qui precede : la valeur n'est plus masquee par H + 1.
+        if self.lecture_arretee {
+            reg
+        } else {
+            masque
+        }
     }
 
     /// Transformation lecture-modification-ecriture (E05b : sonde INC ; E08b : ASL/LSR/ROL/ROR/DEC ; E11a : SLO/RLA/SRE/RRA/DCP/ISB).

@@ -40,6 +40,7 @@ impl Nes {
         if self.bus.dma_halts_cpu(self.cpu.next_access_is_read()) {
             self.bus.halted_addr = self.cpu.adresse_lue();
             self.bus.dma_tick();
+            self.cpu.arreter();
             false
         } else {
             self.cpu.tick_access(&mut self.bus);
