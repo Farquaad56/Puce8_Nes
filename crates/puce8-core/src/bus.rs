@@ -501,6 +501,9 @@ mod tests {
     fn dmc_demande(bus: &mut Bus) {
         bus.write(0x4013, 0x01); // 17 octets
         bus.write(0x4015, 0x10); // DMC active : lecteur redemarre
+        for _ in 0..4 {
+            bus.apu.tick(); // delai de demarrage
+        }
         bus.poll_dmc_dma();
     }
 

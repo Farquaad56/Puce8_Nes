@@ -53,6 +53,8 @@ pub struct Apu {
     last_4017: u8,
     /// $4015 lu : IRQ de trame a effacer au prochain passage sur un cycle get.
     frame_irq_clear: bool,
+    /// Cycles avant que le DMC active par $4015 puisse demander sa DMA (0 = aucun delai).
+    dmc_start_delay: u8,
 }
 
 impl Default for Apu {
@@ -83,6 +85,7 @@ impl Apu {
             cycle: 0,
             last_4017: 0,
             frame_irq_clear: false,
+            dmc_start_delay: 0,
         }
     }
 
@@ -92,6 +95,7 @@ impl Apu {
         self.triangle.clock_timer(self.lengths[2].active());
         self.noise.clock_timer();
         self.dmc.clock_timer();
+        self.dmc_start_delay = self.dmc_start_delay.saturating_sub(1);
         if self.cycle.is_multiple_of(2) {
             for p in &mut self.pulses {
                 p.clock_timer(); // les pulses avancent 1 cycle CPU sur 2
@@ -180,7 +184,12 @@ impl Apu {
         for (i, l) in self.lengths.iter_mut().enumerate() {
             l.set_enabled(v & (1 << i) != 0);
         }
+        let demarre = v & 0x10 != 0 && self.dmc.remaining == 0;
         self.dmc.set_enabled(v & 0x10 != 0);
+        if demarre {
+            // La DMA de demarrage attend 2 cycles (ecriture sur un get) ou 3 (sur un put).
+            self.dmc_start_delay = if self.cycle.is_multiple_of(2) { 2 } else { 3 };
+        }
         self.dmc.irq = false;
     }
 
@@ -218,6 +227,9 @@ impl Apu {
 
     /// Adresse demandee par le lecteur du DMC (buffer vide), pour la DMC DMA du bus (E33b1).
     pub fn dmc_dma_request(&self) -> Option<u16> {
+        if self.dmc_start_delay > 0 {
+            return None;
+        }
         self.dmc.dma_request()
     }
 
@@ -398,12 +410,27 @@ mod tests {
         apu.write_register(0x4013, 0x00); // 1 octet
         apu.write_register(0x4015, 0x10);
         assert_eq!(apu.peek_status() & 0x10, 0x10); // D : octets restants
+        assert_eq!(apu.dmc_dma_request(), None); // delai apres $4015
+        ticks(&mut apu, 4);
         assert_eq!(apu.dmc_dma_request(), Some(0xC000));
         apu.dmc_dma_complete(0xAA);
         assert_eq!(apu.peek_status() & 0x90, 0x80); // plus d'octet, IRQ DMC
         assert!(apu.irq_line());
         apu.write_register(0x4015, 0x00); // efface l'IRQ du DMC
         assert!(!apu.irq_line());
+    }
+
+    #[test]
+    fn dmc_delai_selon_parite() {
+        for (avance, delai) in [(0, 2), (1, 3)] {
+            let mut apu = Apu::new();
+            ticks(&mut apu, avance);
+            apu.write_register(0x4015, 0x10);
+            ticks(&mut apu, delai - 1);
+            assert_eq!(apu.dmc_dma_request(), None);
+            apu.tick();
+            assert!(apu.dmc_dma_request().is_some());
+        }
     }
 
     // ---------- E34a4 ----------
