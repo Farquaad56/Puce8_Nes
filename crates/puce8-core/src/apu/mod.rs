@@ -51,6 +51,8 @@ pub struct Apu {
     cycle: u64,
     /// E35a1 : derniere valeur ecrite dans $4017 (reecrite au reset).
     last_4017: u8,
+    /// $4015 lu : IRQ de trame a effacer au prochain passage sur un cycle get.
+    frame_irq_clear: bool,
 }
 
 impl Default for Apu {
@@ -80,6 +82,7 @@ impl Apu {
             samples: Vec::new(),
             cycle: 0,
             last_4017: 0,
+            frame_irq_clear: false,
         }
     }
 
@@ -93,6 +96,12 @@ impl Apu {
             for p in &mut self.pulses {
                 p.clock_timer(); // les pulses avancent 1 cycle CPU sur 2
             }
+        }
+        // Effacement demande par la lecture de $4015, AVANT le frame counter : une pose
+        // de l'IRQ sur ce meme cycle l'emporte.
+        if self.frame_irq_clear && self.cycle.is_multiple_of(2) {
+            self.frame.irq = false;
+            self.frame_irq_clear = false;
         }
         let ev = self.frame.tick();
         if ev.quarter {
@@ -189,10 +198,11 @@ impl Apu {
             | (u8::from(self.dmc.irq) << 7)
     }
 
-    /// R $4015 : la lecture efface l'IRQ de trame.
+    /// R $4015 : la lecture demande l'effacement de l'IRQ de trame, fait au debut du
+    /// prochain cycle get (cycle pair).
     pub fn read_status(&mut self) -> u8 {
         let s = self.status_bits();
-        self.frame.irq = false;
+        self.frame_irq_clear = true;
         s
     }
 
@@ -298,11 +308,31 @@ mod tests {
     #[test]
     fn lecture_4015_efface() {
         let mut apu = Apu::new();
-        ticks(&mut apu, 29828);
+        ticks(&mut apu, 29840); // apres les 3 cycles ou F est repose
         assert_eq!(apu.peek_status() & 0x40, 0x40);
         assert_eq!(apu.read_status() & 0x40, 0x40);
+        ticks(&mut apu, 2); // passage sur un cycle get
         assert_eq!(apu.read_status() & 0x40, 0); // la lecture efface F
         assert!(!apu.irq_line());
+    }
+
+    #[test]
+    fn effacement_irq_trame_au_cycle_get() {
+        // Lecture sur un cycle get (pair) : F reste visible au cycle put suivant.
+        let mut apu = Apu::new();
+        ticks(&mut apu, 29840);
+        assert_eq!(apu.cycle % 2, 0);
+        apu.read_status();
+        apu.tick(); // put
+        assert_eq!(apu.peek_status() & 0x40, 0x40);
+        apu.tick(); // get : efface
+        assert_eq!(apu.peek_status() & 0x40, 0);
+        // Lecture sur un cycle put (impair) : efface des le cycle suivant.
+        let mut apu = Apu::new();
+        ticks(&mut apu, 29841);
+        apu.read_status();
+        apu.tick();
+        assert_eq!(apu.peek_status() & 0x40, 0);
     }
 
     // ---------- E31b2 ----------

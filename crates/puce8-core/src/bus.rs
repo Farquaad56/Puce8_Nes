@@ -438,6 +438,8 @@ mod tests {
         assert!(bus.irq_line());
         assert_eq!(bus.peek(0x4015) & 0x40, 0x40); // peek : sans effet
         assert_eq!(bus.read(0x4015) & 0x40, 0x40);
+        bus.apu.tick();
+        bus.apu.tick(); // passage sur un cycle get
         assert_eq!(bus.read(0x4015) & 0x40, 0); // la lecture efface F
         assert!(!bus.irq_line());
     }
