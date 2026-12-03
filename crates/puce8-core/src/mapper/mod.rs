@@ -8,6 +8,7 @@ pub mod fme7;
 pub mod mmc1;
 pub mod mmc2;
 pub mod mmc3;
+pub mod mmc5;
 pub mod nrom;
 pub mod pirate40;
 pub mod uxrom;
@@ -39,6 +40,28 @@ pub trait Mapper {
     fn ppu_peek(&self, addr: u16) -> u8;
     /// Mirroring fixe, celui de l'en-tete.
     fn mirroring(&self) -> Mirroring;
+    /// Page CIRAM du nametable `n` si la cartouche la choisit elle-meme (MMC5) ; None = mirroring.
+    fn nt_page(&self, _n: usize) -> Option<usize> {
+        None
+    }
+    /// Octet de nametable vu par le PPU, a partir de celui de la CIRAM (MMC5 : ExRAM, remplissage).
+    fn nt_read(&mut self, addr: u16, ciram: u8) -> u8 {
+        self.nt_peek(addr, ciram)
+    }
+    /// Meme valeur que `nt_read`, sans effet de bord.
+    fn nt_peek(&self, _addr: u16, ciram: u8) -> u8 {
+        ciram
+    }
+    /// Ecriture de nametable ; true = prise par la cartouche (la CIRAM n'est pas touchee).
+    fn nt_write(&mut self, _addr: u16, _value: u8) -> bool {
+        false
+    }
+    /// Debut des fetchs de sprites (true) ou de fond (false).
+    fn ppu_phase(&mut self, _sprites: bool) {}
+    /// Une fois par ligne ; `rendu` = ligne visible avec le rendu actif.
+    fn ppu_scanline(&mut self, _rendu: bool) {}
+    /// Ecritures CPU des registres PPU, observees par la cartouche (MMC5).
+    fn ppu_register_write(&mut self, _reg: u16, _value: u8) {}
     /// Appele pour CHAQUE adresse posee sur le bus PPU (rendu, $2006, $2007) -> compteur de lignes MMC3 (A12).
     fn notify_ppu_address(&mut self, _addr: u16) {}
     /// Appele a chaque cycle CPU (M2) par Nes::tick -> filtre A12 du MMC3, ecritures consecutives du MMC1.
@@ -123,6 +146,7 @@ pub fn create_mapper(cart: Cartridge) -> Result<Box<dyn Mapper>, RomError> {
         3 => Ok(Box::new(cnrom::Cnrom::new(cart))),
         4 => Ok(Box::new(mmc3::Mmc3::new(cart))),
         7 | 11 | 34 | 66 => Ok(Box::new(discrets::Discret::new(cart))),
+        5 => Ok(Box::new(mmc5::Mmc5::new(cart))),
         9 | 10 => Ok(Box::new(mmc2::Mmc2::new(cart))),
         22 => Ok(Box::new(vrc2::Vrc2a::new(cart))),
         28 => Ok(Box::new(action53::Action53::new(cart))),

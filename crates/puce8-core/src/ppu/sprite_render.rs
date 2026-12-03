@@ -147,6 +147,7 @@ impl Ppu {
         match (dot - 257) % 8 {
             0 | 2 => {
                 if dot == 257 {
+                    mapper.ppu_phase(true);
                     self.sprite_line.count = found;
                 }
                 let v = self.regs.v;

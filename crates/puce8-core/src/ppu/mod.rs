@@ -197,6 +197,9 @@ impl Ppu {
             _ => None,
         };
         self.render_dot(); // E18c3 : decalage/rechargement puis pixel
+        if self.point == 4 {
+            mapper.ppu_scanline(self.line <= 239 && self.regs.mask & 0x18 != 0);
+        }
         self.bg_fetch(mapper); // E18b : fetchs de fond du point courant (si rendu actif)
         self.sprite_eval_dot(); // E20a2 : evaluation des sprites (ligne suivante)
         self.oam2_dot(); // adresse de l'OAM secondaire
@@ -222,6 +225,9 @@ impl Ppu {
         let line = self.line;
         let dot = self.point;
         let v = self.regs.v;
+        if dot == 1 || dot == 321 {
+            mapper.ppu_phase(false);
+        }
         match dot {
             // Fenetres de fetchs : points 1-256 et 321-336 (prechargement des tuiles suivantes).
             1..=256 | 321..=336 => {
@@ -371,7 +377,8 @@ impl Ppu {
         } else if a < 0x3F00 {
             // Nametable : $2000-$2EFF (+ miroir $3000-$3EFF), page choisie par le mirroring.
             let n = ((a >> 10) & 3) as usize;
-            self.ciram[self.ciram_page(n, mapper) * 1024 + (a & 0x3FF) as usize]
+            let octet = self.ciram[self.ciram_page(n, mapper) * 1024 + (a & 0x3FF) as usize];
+            mapper.nt_read(a, octet)
         } else {
             // Palette : $3F10/$3F14/$3F18/$3F1C sont des miroirs de $3F00/$3F04/$3F08/$3F0C.
             self.palette[Self::palette_index(a)]
@@ -384,6 +391,9 @@ impl Ppu {
         if a < 0x2000 {
             mapper.ppu_write(a, value);
         } else if a < 0x3F00 {
+            if mapper.nt_write(a, value) {
+                return;
+            }
             let n = ((a >> 10) & 3) as usize;
             self.ciram[self.ciram_page(n, mapper) * 1024 + (a & 0x3FF) as usize] = value;
         } else {
@@ -393,6 +403,9 @@ impl Ppu {
 
     /// Page CIRAM du nametable n : relit le mirroring a chaque acces.
     fn ciram_page(&self, n: usize, mapper: &dyn Mapper) -> usize {
+        if let Some(page) = mapper.nt_page(n) {
+            return page;
+        }
         match mapper.mirroring() {
             Mirroring::Horizontal => [0, 0, 1, 1][n],
             Mirroring::Vertical => [0, 1, 0, 1][n],
@@ -532,6 +545,7 @@ impl Ppu {
     pub fn cpu_write_register(&mut self, reg: u16, v: u8, mapper: &mut dyn Mapper) {
         let r = usize::from(reg & 0x07);
         self.open_bus.write(v, self.frame); // E22a2 : toute ecriture recharge les 8 bits
+        mapper.ppu_register_write(reg & 0x07, v);
         if self.reset_ignore && matches!(r, 0 | 1 | 5 | 6) {
             return; // E29a4 : ecriture ignoree apres un reset (jusqu'a la fin du 1er VBlank)
         }

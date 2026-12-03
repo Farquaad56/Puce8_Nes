@@ -13,7 +13,8 @@ impl Ppu {
             mapper.ppu_peek(a)
         } else if a < 0x3F00 {
             let n = usize::from((a >> 10) & 3);
-            self.ciram[self.ciram_page(n, mapper) * 1024 + usize::from(a & 0x3FF)]
+            let octet = self.ciram[self.ciram_page(n, mapper) * 1024 + usize::from(a & 0x3FF)];
+            mapper.nt_peek(a, octet)
         } else {
             self.palette[Self::palette_index(a)] & 0x3F
         }
