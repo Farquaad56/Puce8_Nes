@@ -166,6 +166,13 @@ mod tests {
     }
 
     #[test]
+    fn prg_16k_en_miroir() {
+        let mut m = Discret::new(cart(7, 2, 0));
+        assert_eq!(m.cpu_read(0x8000), Some(0));
+        assert_eq!(m.cpu_read(0xE000), Some(1));
+    }
+
+    #[test]
     fn color_dreams_prg_bas_chr_haut() {
         let mut m = Discret::new(cart(11, 16, 128));
         m.cpu_write(0x8000, 0x31);

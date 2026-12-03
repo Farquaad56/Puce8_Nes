@@ -58,8 +58,9 @@ pub trait Mapper {
 /// Octet de la banque `banque` (repliee) de `taille` octets (puissance de 2) a `addr`.
 pub(crate) fn lire_banque(rom: &[u8], taille: usize, banque: usize, addr: u16) -> Option<u8> {
     let n = (rom.len() / taille).max(1);
-    rom.get((banque % n) * taille + (usize::from(addr) & (taille - 1)))
-        .copied()
+    let off = (banque % n) * taille + (usize::from(addr) & (taille - 1));
+    // PRG plus petite que la fenetre (ex. 16 Ko dans 32 Ko) : miroir.
+    rom.get(off % rom.len().max(1)).copied()
 }
 
 /// CHR-ROM ou CHR-RAM, reutilisable par tous les mappers.
