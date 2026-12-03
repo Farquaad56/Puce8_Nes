@@ -61,6 +61,8 @@ pub struct Cpu {
     pub(crate) prev_nmi_line: bool,
     pub(crate) need_nmi: bool,
     pub(crate) prev_need_nmi: bool,
+    /// Fin d'une sequence BRK/IRQ/NMI : la 1re instruction du gestionnaire passe avant une NMI.
+    pub(crate) pas_de_sondage: bool,
     pub(crate) run_irq: bool,
     pub(crate) prev_run_irq: bool,
 }
@@ -97,6 +99,7 @@ impl Cpu {
             prev_nmi_line: false,
             need_nmi: false,
             prev_need_nmi: false,
+            pas_de_sondage: false,
             run_irq: false,
             prev_run_irq: false,
         }
@@ -184,7 +187,8 @@ impl Cpu {
 
     /// Echantillonne la ligne NMI en fin de cycle (E12a).
     pub fn sample_nmi(&mut self, bus: &impl CpuBus) {
-        self.prev_need_nmi = self.need_nmi;
+        self.prev_need_nmi = self.need_nmi && !self.pas_de_sondage;
+        self.pas_de_sondage = false;
         let nmi = bus.nmi_line();
         if nmi && !self.prev_nmi_line {
             self.need_nmi = true; // front montant
@@ -311,6 +315,35 @@ mod tests {
             cpu.tick(&mut bus);
         }
         assert_eq!(bus.log.len(), 20);
+    }
+
+    #[test]
+    fn nmi_apres_brk_attend_une_instruction() {
+        let mut bus = TestBus::new();
+        bus.set_vector(0xFFFC, 0x8000);
+        bus.set_vector(0xFFFE, 0x9000);
+        bus.set_vector(0xFFFA, 0xA000);
+        bus.load(0x8000, &[0x00]); // BRK
+        bus.load(0x9000, &[0xEA, 0xEA]);
+        let mut cpu = Cpu::new();
+        run_reset(&mut cpu, &mut bus);
+        for _ in 0..5 {
+            cpu.tick(&mut bus); // opcode, padding, PCH, PCL, P : vecteur IRQ choisi
+        }
+        bus.nmi = true; // trop tard pour detourner le BRK
+        cpu.tick(&mut bus);
+        cpu.tick(&mut bus);
+        assert_eq!(cpu.pc, 0x9000);
+        cpu.step_instruction(&mut bus); // la 1re instruction du gestionnaire s'execute
+        assert_eq!(cpu.pc, 0x9001);
+        cpu.step_instruction(&mut bus); // puis la NMI est prise
+        for _ in 0..8 {
+            if cpu.pc == 0xA000 {
+                break;
+            }
+            cpu.step_instruction(&mut bus);
+        }
+        assert_eq!(cpu.pc, 0xA000);
     }
 
     #[test]

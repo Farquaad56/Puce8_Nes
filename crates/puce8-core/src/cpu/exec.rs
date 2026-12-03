@@ -55,6 +55,7 @@ impl super::Cpu {
                 if self.vector == 0xFFFA {
                     self.need_nmi = false; // vecteur NMI lu : la demande est consommee
                 }
+                self.pas_de_sondage = true; // la sequence d'interruption ne sonde pas
                 Flow::Done
             }
             MicroOp::Jam => {
