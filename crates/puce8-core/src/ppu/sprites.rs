@@ -206,7 +206,11 @@ impl Ppu {
             if dot == 65 {
                 self.sprite_eval.depart(self.regs.oam_addr);
             }
+            let avant = self.sprite_eval.found;
             self.sprite_eval.step(dot, &self.oam, line, height);
+            if avant < 8 && self.sprite_eval.found == 8 {
+                self.oam2_debordee = true;
+            }
             if self.sprite_eval.overflow {
                 self.sprite_overflow = true; // E20b2 : reste pose jusqu'en (pre_render_line, 1)
             }
@@ -226,6 +230,35 @@ impl Ppu {
         // E21c1 : bit 6
     }
 
+    /// Adresse de l'OAM secondaire : remise a zero (et debordement efface) aux points 63, 255
+    /// et 339 ; pendant les fetchs elle avance apres le Y, la tuile, l'attribut et le X
+    /// (dernier increment au point 321), sauf si elle a deja deborde.
+    pub(super) fn oam2_dot(&mut self) {
+        self.compter_oam2();
+        if (257..=320).contains(&self.point) && (self.point - 257) % 8 < 3 {
+            // Le bus de l'OAM secondaire est lu meme quand le rendu vient d'etre reactive.
+            let phase = usize::from((self.point - 257) % 8);
+            self.sprite_lu[phase] = self.sprite_eval.secondary[usize::from(self.oam2_adresse)];
+        }
+    }
+
+    fn compter_oam2(&mut self) {
+        if !self.rendu_retarde[2] || !(self.line <= 239 || self.line == self.pre_render_line) {
+            return;
+        }
+        match self.point {
+            63 | 255 | 339 => {
+                self.oam2_adresse = 0;
+                self.oam2_debordee = false;
+            }
+            258..=321 if (self.point - 257) % 8 < 4 && !self.oam2_debordee => {
+                self.oam2_adresse = (self.oam2_adresse + 1) & 31;
+                self.oam2_debordee = self.oam2_adresse == 0;
+            }
+            _ => {}
+        }
+    }
+
     /// Vrai si l'OAM est occupee par le rendu (E20b3) : rendu actif, lignes 0-239 et pre-render.
     /// Une ecriture `$2004` n'ecrit alors rien et fait seulement `oam_addr += 4`.
     pub(super) fn oam_busy(&self) -> bool {
@@ -234,18 +267,14 @@ impl Ppu {
 
     /// Lecture `$2004` pendant l'evaluation (lignes 0-239, points 65-256, rendu actif) :
     /// renvoie l'octet que l'evaluation vient de lire dans l'OAM (E20b3).
-    /// Aux points 257-320 : octet de l'OAM secondaire de l'emplacement en cours de fetch
-    /// (Y, tuile, attribut puis X) ; un emplacement vide donne $FF.
+    /// Aux points 257-340 : octet de l'OAM secondaire designe par son compteur d'adresse.
     pub(super) fn oam_eval_read(&self) -> Option<u8> {
         if self.regs.mask & 0x18 == 0 || self.line > 239 {
             return None;
         }
         match self.point {
             65..=256 => Some(self.sprite_eval.bus_value()),
-            257..=320 => {
-                let p = usize::from(self.point - 257);
-                Some(self.sprite_eval.secondary[(p / 8) * 4 + (p % 8).min(3)])
-            }
+            257..=340 => Some(self.sprite_eval.secondary[usize::from(self.oam2_adresse)]),
             _ => None,
         }
     }
@@ -403,6 +432,29 @@ mod tests {
         assert_eq!(ppu.cpu_read_register(4, &mut (*bus.mapper)), 0xFF);
         ppu.regs.mask = 0; // rendu coupe : lecture normale
         assert_eq!(ppu.cpu_read_register(4, &mut (*bus.mapper)), 0x42);
+    }
+
+    #[test]
+    fn adresse_oam2_pendant_les_fetchs() {
+        let (mut ppu, mut bus) = ppu_ligne(10);
+        for (point, adresse) in [(257, 0), (260, 3), (264, 3), (265, 4), (268, 7), (320, 31)] {
+            jusqu_a(&mut ppu, &mut bus, (10, point));
+            assert_eq!(ppu.oam2_adresse, adresse, "point {point}");
+        }
+        jusqu_a(&mut ppu, &mut bus, (10, 321));
+        assert!(ppu.oam2_debordee);
+        assert_eq!(ppu.oam2_adresse, 0);
+        jusqu_a(&mut ppu, &mut bus, (10, 339));
+        assert!(!ppu.oam2_debordee);
+    }
+
+    #[test]
+    fn oam2_debordee_fige_l_adresse() {
+        let (mut ppu, mut bus) = ppu_ligne(10);
+        jusqu_a(&mut ppu, &mut bus, (10, 256));
+        ppu.oam2_debordee = true;
+        jusqu_a(&mut ppu, &mut bus, (10, 300));
+        assert_eq!(ppu.oam2_adresse, 0);
     }
 
     #[test]

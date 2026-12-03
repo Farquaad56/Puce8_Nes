@@ -77,6 +77,12 @@ pub struct Ppu {
     /// Rendu actif apres chacun des 3 derniers points : le pipeline du fond et le saut
     /// du point impair voient une ecriture de $2001 avec retard.
     rendu_retarde: [bool; 3],
+    /// Compteur d'adresse de l'OAM secondaire pendant les fetchs de sprites (0-31).
+    oam2_adresse: u8,
+    /// L'OAM secondaire a deborde : son adresse ne peut plus avancer.
+    oam2_debordee: bool,
+    /// Octets (Y, tuile, attribut) lus pour le sprite en cours de fetch.
+    sprite_lu: [u8; 3],
     /// Seconde ecriture de $2006 pendant le rendu : (points restants, nouvelle valeur de v).
     v_differe: Option<(u8, u16)>,
     /// Lecture $2007 pendant le rendu : points restants avant que son adressage tombe.
@@ -128,6 +134,9 @@ impl Ppu {
             lines: region.scanlines() as u16,
             odd_skip: region.odd_frame_skip(),
             rendu_retarde: [false; 3],
+            oam2_adresse: 0,
+            oam2_debordee: false,
+            sprite_lu: [0xFF; 3],
             v_differe: None,
             ale_2007: None,
             octet_at: 0,
@@ -175,6 +184,7 @@ impl Ppu {
         self.render_dot(); // E18c3 : decalage/rechargement puis pixel
         self.bg_fetch(mapper); // E18b : fetchs de fond du point courant (si rendu actif)
         self.sprite_eval_dot(); // E20a2 : evaluation des sprites (ligne suivante)
+        self.oam2_dot(); // adresse de l'OAM secondaire
         self.sprite_fetch_dot(mapper); // E21a2 : fetchs des sprites (points 257-320)
         self.rendu_retarde = [
             self.regs.mask & 0x18 != 0,

@@ -135,12 +135,8 @@ impl Ppu {
         let i = usize::from((dot - 257) / 8);
         // La ligne pre-render recharge l'OAM secondaire laissee par la ligne 239.
         let found = self.sprite_eval.found;
-        let (y, tile, attr, x) = if i < usize::from(found) {
-            let s = &self.sprite_eval.secondary[i * 4..i * 4 + 4];
-            (s[0], s[1], s[2], s[3])
-        } else {
-            (0xFF, 0xFF, 0xFF, 0xFF)
-        };
+        let lu = self.sprite_eval.secondary[usize::from(self.oam2_adresse)];
+        let [y, tile, attr] = self.sprite_lu;
         let height = self.sprite_height();
         let row = line.wrapping_sub(u16::from(y)) & (height - 1);
         // La pre-render compare avec (ligne & $FF) : un sprite hors plage reste transparent.
@@ -165,7 +161,7 @@ impl Ppu {
                 let slot = &mut self.sprite_line.slots[i];
                 slot.pat_hi = if visible { load_pattern(b, attr) } else { 0 };
                 slot.attr = attr;
-                slot.x = x;
+                slot.x = lu;
                 slot.is_sprite0 = i == 0 && self.sprite_eval.sprite0_in_range;
             }
             _ => {}
