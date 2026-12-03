@@ -80,7 +80,7 @@ pub fn run_blargg6000(nes: &mut Nes, max_frames: u32) -> Resultat {
 
         if status < 0x80 {
             // Done: 0 = success, otherwise error code
-            let texte = read_c_string(nes, 0x6004, 256);
+            let texte = read_c_string(nes, 0x6004, 4096);
             if status == 0 {
                 return make_result(&rom, "blargg6000", "REUSSI", 0, &texte, frames, cycles);
             } else {
