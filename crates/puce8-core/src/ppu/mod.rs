@@ -81,6 +81,10 @@ pub struct Ppu {
     oam2_adresse: u8,
     /// L'OAM secondaire a deborde : son adresse ne peut plus avancer.
     oam2_debordee: bool,
+    /// Rendu actif au point precedent, tel que vu par l'OAM.
+    oam_rendu: bool,
+    /// Corruption de l'OAM en attente : ligne de 8 octets qui sera ecrasee par la ligne 0.
+    oam_corruption: Option<u8>,
     /// Octets (Y, tuile, attribut) lus pour le sprite en cours de fetch.
     sprite_lu: [u8; 3],
     /// Seconde ecriture de $2006 pendant le rendu : (points restants, nouvelle valeur de v).
@@ -136,6 +140,8 @@ impl Ppu {
             rendu_retarde: [false; 3],
             oam2_adresse: 0,
             oam2_debordee: false,
+            oam_rendu: false,
+            oam_corruption: None,
             sprite_lu: [0xFF; 3],
             v_differe: None,
             ale_2007: None,

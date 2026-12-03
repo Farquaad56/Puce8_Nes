@@ -234,11 +234,38 @@ impl Ppu {
     /// et 339 ; pendant les fetchs elle avance apres le Y, la tuile, l'attribut et le X
     /// (dernier increment au point 321), sauf si elle a deja deborde.
     pub(super) fn oam2_dot(&mut self) {
+        self.corrompre_oam();
         self.compter_oam2();
         if (257..=320).contains(&self.point) && (self.point - 257) % 8 < 3 {
             // Le bus de l'OAM secondaire est lu meme quand le rendu vient d'etre reactive.
             let phase = usize::from((self.point - 257) % 8);
             self.sprite_lu[phase] = self.sprite_eval.secondary[usize::from(self.oam2_adresse)];
+        }
+    }
+
+    /// Couper le rendu sur une ligne de rendu memorise l'adresse de l'OAM secondaire ; au
+    /// premier point de rendu suivant, la ligne OAM de ce numero recoit la ligne 0.
+    fn corrompre_oam(&mut self) {
+        let actif = self.rendu_retarde[2];
+        let coupe = self.oam_rendu && !actif;
+        self.oam_rendu = actif;
+        if !(self.line <= 239 || self.line == self.pre_render_line) {
+            return;
+        }
+        if coupe {
+            let adresse = match self.point {
+                1..=64 => (self.point / 2) as u8,
+                // Pendant l'evaluation : arrondi au multiple de 4 superieur.
+                65..=256 => self.sprite_eval.sec_idx.div_ceil(4) * 4,
+                _ => self.oam2_adresse,
+            };
+            self.oam_corruption = Some(adresse & 31);
+        } else if actif {
+            if let Some(n) = self.oam_corruption.take() {
+                let debut = usize::from(n) * 8;
+                self.oam.copy_within(0..8, debut);
+                self.sprite_eval.secondary[usize::from(n)] = self.sprite_eval.secondary[0];
+            }
         }
     }
 
@@ -446,6 +473,19 @@ mod tests {
         assert_eq!(ppu.oam2_adresse, 0);
         jusqu_a(&mut ppu, &mut bus, (10, 339));
         assert!(!ppu.oam2_debordee);
+    }
+
+    #[test]
+    fn corruption_oam_au_retour_du_rendu() {
+        let (mut ppu, mut bus) = ppu_ligne(10);
+        ppu.oam[0..8].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
+        jusqu_a(&mut ppu, &mut bus, (10, 6));
+        ppu.regs.mask = 0; // vu 3 points plus tard : point 10, ligne OAM 5
+        jusqu_a(&mut ppu, &mut bus, (10, 100));
+        assert_ne!(ppu.oam[40..48], ppu.oam[0..8]); // rien tant que le rendu est coupe
+        ppu.regs.mask = 0x18;
+        jusqu_a(&mut ppu, &mut bus, (10, 105));
+        assert_eq!(ppu.oam[40..48], ppu.oam[0..8]);
     }
 
     #[test]
