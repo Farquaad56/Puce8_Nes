@@ -4,6 +4,7 @@
 pub mod cnrom;
 pub mod discrets;
 pub mod mmc1;
+pub mod mmc2;
 pub mod mmc3;
 pub mod nrom;
 pub mod uxrom;
@@ -117,6 +118,7 @@ pub fn create_mapper(cart: Cartridge) -> Result<Box<dyn Mapper>, RomError> {
         3 => Ok(Box::new(cnrom::Cnrom::new(cart))),
         4 => Ok(Box::new(mmc3::Mmc3::new(cart))),
         7 | 11 | 34 | 66 => Ok(Box::new(discrets::Discret::new(cart))),
+        9 | 10 => Ok(Box::new(mmc2::Mmc2::new(cart))),
         n => Err(RomError::Unsupported(format!("mapper {n}"))),
     }
 }
