@@ -9,8 +9,9 @@ use crate::region::Region;
 
 /// Points PPU par cycle CPU (NTSC).
 pub const PPU_DOTS_PER_CPU: u32 = 3;
-/// Points PPU joues AVANT le tick CPU (reglable en E17b/E36 : 1, 2 ou 3).
-pub const PPU_DOTS_BEFORE_CPU: u32 = 3;
+/// Points PPU joues AVANT l'acces bus du CPU. Les points restants passent avant l'echantillonnage
+/// de la NMI : 2 est la valeur validee par AccuracyCoin et ppu_vbl_nmi.
+pub const PPU_DOTS_BEFORE_CPU: u32 = 2;
 
 /// Machine NES complete (CPU + Bus + PPU).
 pub struct Nes {
@@ -34,25 +35,29 @@ impl Nes {
         })
     }
 
-    /// Un cycle CPU : soit la DMA le vole, soit le CPU l'execute.
-    fn cpu_or_dma_tick(&mut self) {
+    /// Un cycle CPU : soit la DMA le vole, soit le CPU l'execute. Vrai si le CPU a joue.
+    fn cpu_or_dma_tick(&mut self) -> bool {
         if self.bus.dma_halts_cpu(self.cpu.next_access_is_read()) {
             self.bus.dma_tick();
+            false
         } else {
-            self.cpu.tick(&mut self.bus);
+            self.cpu.tick_access(&mut self.bus);
+            true
         }
     }
 
-    /// Un cycle CPU : PPU_DOTS_BEFORE_CPU points PPU, le tick CPU (ou DMA), puis les points restants.
+    /// Un cycle CPU : PPU_DOTS_BEFORE_CPU points PPU, l'acces bus (CPU ou DMA), les points
+    /// restants, puis l'echantillonnage de la NMI.
     pub fn tick(&mut self) {
-        for dot in 0..PPU_DOTS_PER_CPU {
-            if dot == PPU_DOTS_BEFORE_CPU {
-                self.cpu_or_dma_tick();
-            }
+        for _ in 0..PPU_DOTS_BEFORE_CPU {
             self.bus.ppu.tick(self.bus.mapper.as_mut());
         }
-        if PPU_DOTS_BEFORE_CPU >= PPU_DOTS_PER_CPU {
-            self.cpu_or_dma_tick();
+        let cpu_joue = self.cpu_or_dma_tick();
+        for _ in PPU_DOTS_BEFORE_CPU..PPU_DOTS_PER_CPU {
+            self.bus.ppu.tick(self.bus.mapper.as_mut());
+        }
+        if cpu_joue {
+            self.cpu.sample_nmi(&self.bus); // la NMI voit les points PPU apres l'acces
         }
         self.bus.mapper.cpu_cycle();
         self.bus.apu.tick(); // E30c1
@@ -129,6 +134,19 @@ mod tests {
         nes.tick();
         assert_eq!(nes.bus.cpu_cycles - start_cycles, 1);
         assert_eq!(nes.bus.ppu.position(), (0, 3));
+    }
+
+    #[test]
+    fn nmi_voit_le_point_apres_acces() {
+        let mut nes = Nes::from_rom(&rom_minimale()).unwrap();
+        for _ in 0..7 {
+            nes.tick(); // sequence de reset
+        }
+        nes.bus.ppu.regs.ctrl = 0x80;
+        nes.bus.ppu.line = 240;
+        nes.bus.ppu.point = 339; // le VBlank (241, 1) tombe sur le 3e point, apres l'acces
+        nes.tick();
+        assert!(nes.cpu.need_nmi);
     }
 
     #[test]

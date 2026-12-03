@@ -112,6 +112,13 @@ impl Cpu {
 
     /// Execute un cycle (exactement un acces bus).
     pub fn tick(&mut self, bus: &mut impl CpuBus) {
+        self.tick_access(bus);
+        self.sample_nmi(bus);
+    }
+
+    /// Le cycle sans l'echantillonnage de la NMI : la machine appelle `sample_nmi` apres
+    /// les points PPU qui suivent l'acces bus.
+    pub fn tick_access(&mut self, bus: &mut impl CpuBus) {
         if self.jammed {
             let _ = bus.read(0xFFFF);
             self.cycles += 1;
@@ -136,7 +143,7 @@ impl Cpu {
             }
         }
         self.cycles += 1;
-        self.sample_interrupts(bus);
+        self.sample_irq(bus);
     }
 
     /// Vrai a une frontiere d'instruction (le tick suivant lit l'opcode ou gere une interruption).
@@ -175,14 +182,18 @@ impl Cpu {
         self.idx = 0;
     }
 
-    /// Echantillonne les lignes NMI/IRQ en fin de cycle (E12a).
-    fn sample_interrupts(&mut self, bus: &impl CpuBus) {
+    /// Echantillonne la ligne NMI en fin de cycle (E12a).
+    pub fn sample_nmi(&mut self, bus: &impl CpuBus) {
         self.prev_need_nmi = self.need_nmi;
         let nmi = bus.nmi_line();
         if nmi && !self.prev_nmi_line {
             self.need_nmi = true; // front montant
         }
         self.prev_nmi_line = nmi;
+    }
+
+    /// Echantillonne la ligne IRQ juste apres l'acces bus (E12a).
+    fn sample_irq(&mut self, bus: &impl CpuBus) {
         self.prev_run_irq = self.run_irq;
         self.run_irq = bus.irq_line() && ((self.p & exec::FLAG_I) == 0); // niveau, masque par I
     }
