@@ -74,6 +74,8 @@ pub struct Ppu {
     pub lines: u16,
     /// Saut du point impair a la fin d'une image impaire (NTSC uniquement).
     pub odd_skip: bool,
+    /// Rendu actif aux 2 points precedents : le saut voit une ecriture de $2001 avec retard.
+    rendu_retarde: [bool; 2],
 }
 
 impl Default for Ppu {
@@ -118,6 +120,7 @@ impl Ppu {
             pre_render_line: region.pre_render_line() as u16,
             lines: region.scanlines() as u16,
             odd_skip: region.odd_frame_skip(),
+            rendu_retarde: [false; 2],
         }
     }
 
@@ -158,6 +161,7 @@ impl Ppu {
         self.bg_fetch(mapper); // E18b : fetchs de fond du point courant (si rendu actif)
         self.sprite_eval_dot(); // E20a2 : evaluation des sprites (ligne suivante)
         self.sprite_fetch_dot(mapper); // E21a2 : fetchs des sprites (points 257-320)
+        self.rendu_retarde = [self.regs.mask & 0x18 != 0, self.rendu_retarde[0]];
     }
 
     /// Fetchs de fond au point pres (E18b) : declenches si le rendu est actif
@@ -228,9 +232,9 @@ impl Ppu {
         value
     }
 
-    /// Image impaire avec rendu actif (`mask & 0x18 != 0`).
+    /// Image impaire avec rendu actif 2 points plus tot.
     fn fin_image_impaire(&self) -> bool {
-        self.point == 339 && self.frame % 2 == 1 && self.regs.mask & 0x18 != 0
+        self.point == 339 && self.frame % 2 == 1 && self.rendu_retarde[1]
     }
 
     /// Lecture memoire PPU (E15b) : tables de motifs, CIRAM (mirroring), palette.
@@ -1041,6 +1045,21 @@ mod tests {
 #[cfg(test)]
 mod tests_2002_sprites {
     use super::*;
+
+    #[test]
+    fn saut_impair_voit_2001_en_retard() {
+        let bus = crate::bus::Bus::for_test_with_prg(&[0xEA]);
+        let mut mapper = bus.mapper;
+        let mut ppu = Ppu::new();
+        ppu.frame = 1;
+        ppu.line = ppu.pre_render_line;
+        ppu.point = 337;
+        ppu.tick(mapper.as_mut());
+        ppu.regs.mask = 0x08; // trop tard pour le saut
+        ppu.tick(mapper.as_mut());
+        ppu.tick(mapper.as_mut());
+        assert_eq!(ppu.position(), (ppu.pre_render_line, 340));
+    }
 
     #[test]
     fn drapeaux_sprites_effaces_pendant_la_lecture() {
