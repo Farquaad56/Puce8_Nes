@@ -89,10 +89,13 @@ pub struct Ppu {
     sprite_lu: [u8; 3],
     /// Seconde ecriture de $2006 pendant le rendu : (points restants, nouvelle valeur de v).
     v_differe: Option<(u8, u16)>,
-    /// Lecture $2007 pendant le rendu : points restants avant que son adressage tombe.
+    /// Lecture $2007 pendant le rendu : points restants de sa machine d'etat (5 a la lecture ;
+    /// a 1 le tampon est rempli ; a 0 l'adressage tombe sur un fetch de plan bas).
     ale_2007: Option<u8>,
     /// Dernier octet d'attribut lu sur le bus PPU.
     octet_at: u8,
+    /// Dernier octet lu par un fetch de rendu (fond ou sprites).
+    octet_bus: u8,
 }
 
 impl Default for Ppu {
@@ -146,6 +149,7 @@ impl Ppu {
             v_differe: None,
             ale_2007: None,
             octet_at: 0,
+            octet_bus: 0,
         }
     }
 
@@ -192,6 +196,11 @@ impl Ppu {
         self.sprite_eval_dot(); // E20a2 : evaluation des sprites (ligne suivante)
         self.oam2_dot(); // adresse de l'OAM secondaire
         self.sprite_fetch_dot(mapper); // E21a2 : fetchs des sprites (points 257-320)
+        self.copie_horizontale(); // apres la lecture NT du point 257, faite avec l'ancien v
+        if self.ale_2007 == Some(1) {
+            // 4 points apres la lecture CPU : etat "Read" de la machine d'etat de $2007
+            self.fin_lecture_2007(mapper);
+        }
         self.rendu_retarde = [
             self.regs.mask & 0x18 != 0,
             self.rendu_retarde[0],
@@ -212,7 +221,8 @@ impl Ppu {
             // Fenetres de fetchs : points 1-256 et 321-336 (prechargement des tuiles suivantes).
             1..=256 | 321..=336 => {
                 if dot == 256 {
-                    self.regs.v = background::inc_y(v); // fin de ligne : fine Y (+ coarse Y)
+                    // Fin de ligne : coarse X (visible au point 257) puis fine Y (+ coarse Y).
+                    self.regs.v = background::inc_y(background::inc_coarse_x(v));
                 } else {
                     match dot % 8 {
                         0 => self.regs.v = background::inc_coarse_x(v),
@@ -253,9 +263,6 @@ impl Ppu {
                     }
                 }
             }
-            257 => {
-                self.regs.v = background::copy_x(v, self.regs.t); // defilement horizontal
-            }
             280..=304 if line == self.pre_render_line => {
                 self.regs.v = background::copy_y(v, self.regs.t); // pre-render : defilement vertical
             }
@@ -266,10 +273,28 @@ impl Ppu {
         }
     }
 
+    /// Point 257 : copie des bits horizontaux de t dans v.
+    fn copie_horizontale(&mut self) {
+        let rendu =
+            self.rendu_retarde[2] && (self.line <= 239 || self.line == self.pre_render_line);
+        if rendu && self.point == 257 {
+            self.regs.v = background::copy_x(self.regs.v, self.regs.t);
+        }
+    }
+
+    /// Fin d'une lecture $2007 faite pendant le rendu : le tampon recoit l'octet que les
+    /// fetchs de rendu viennent de lire, puis v avance.
+    fn fin_lecture_2007(&mut self, mapper: &mut dyn Mapper) {
+        self.read_buffer = self.octet_bus;
+        self.incr_v_2007(); // E22b1 : double increment pendant le rendu
+        mapper.notify_ppu_address(self.regs.v);
+    }
+
     /// Lecture memoire PPU pour un fetch de fond + notification du mapper (E18b).
     fn read_bg(&mut self, addr: u16, mapper: &mut dyn Mapper) -> u8 {
         let value = self.ppu_read(addr, mapper);
         mapper.notify_ppu_address(addr);
+        self.octet_bus = value;
         value
     }
 
@@ -404,6 +429,9 @@ impl Ppu {
                     self.regs.gris(),
                 )
             };
+            if self.oam_busy() {
+                return value; // tampon et v mis a jour quelques points plus tard
+            }
             // Une lecture palette charge aussi ppu_read(v - $1000) dans le buffer.
             let next = if v >= 0x3F00 { v - 0x1000 } else { v };
             self.read_buffer = self.ppu_read(next, mapper);
@@ -1048,6 +1076,45 @@ mod tests {
         assert_eq!(ppu.regs.v, 0x2F00);
         // coarse X avance au point 8 : octet bas $1A garde, partie haute du nouveau v.
         assert!(espion.addrs.contains(&0x2F1A));
+    }
+
+    #[test]
+    fn lecture_2007_pendant_le_rendu_remplit_le_tampon_4_points_plus_tard() {
+        let mut ppu = Ppu::new();
+        ppu.line = 10;
+        ppu.point = 0;
+        ppu.regs.mask = 0x18;
+        ppu.rendu_retarde = [true; 3];
+        ppu.regs.v = 0x2000;
+        ppu.ciram[0] = 0x5A; // nametable
+        ppu.ciram[0x3C0] = 0xC3; // attribut, lu au point 3
+        ppu.read_buffer = 0x11;
+        let mut espion = Espion { addrs: Vec::new() };
+        assert_eq!(ppu.cpu_read_register(0x2007, &mut espion), 0x11);
+        for _ in 0..3 {
+            ppu.tick(&mut espion);
+        }
+        assert_eq!((ppu.read_buffer, ppu.regs.v), (0x11, 0x2000));
+        ppu.tick(&mut espion);
+        assert_eq!(ppu.read_buffer, 0xC3); // dernier octet lu par les fetchs
+        assert_eq!(ppu.regs.v, 0x3001); // coarse X et Y avancent ensemble
+    }
+
+    #[test]
+    fn fin_de_ligne_nametable_factice_avec_l_ancien_v() {
+        let mut ppu = Ppu::new();
+        ppu.line = 10;
+        ppu.point = 255;
+        ppu.regs.mask = 0x18;
+        ppu.rendu_retarde = [true; 3];
+        ppu.regs.v = 0x2005;
+        ppu.regs.t = 0x0000;
+        let mut espion = Espion { addrs: Vec::new() };
+        ppu.tick(&mut espion);
+        assert_eq!(ppu.regs.v, 0x3006); // point 256 : coarse X et fine Y
+        ppu.tick(&mut espion);
+        assert!(espion.addrs.contains(&0x2006)); // point 257 : lu avant la copie de t
+        assert_eq!(ppu.regs.v, 0x3000);
     }
 
     #[test]

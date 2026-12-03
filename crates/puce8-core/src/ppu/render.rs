@@ -205,7 +205,11 @@ mod tests {
         ppu.line = 100; // ligne visible, rendu actif
         ppu.regs.v = 0x1005; // fine Y = 1, coarse X = 5
         let _ = ppu.cpu_read_register(7, &mut chr);
-        assert_eq!(ppu.regs.v, 0x2006); // coarse X + 1 ET fine Y + 1
+        for _ in 0..4 {
+            ppu.regs.mask = 0x18;
+            ppu.tick(&mut chr);
+        }
+        assert_eq!(ppu.regs.v, 0x2006); // 4 points plus tard : coarse X + 1 ET fine Y + 1
         ppu.cpu_write_register(7, 0xAB, &mut chr);
         assert_eq!(ppu.regs.v, 0x3007);
     }
