@@ -13,7 +13,7 @@ impl Ppu {
     /// 2) pixel (lignes 0-239, points 1-256).
     pub(super) fn render_dot(&mut self) {
         let (line, dot) = (self.line, self.point);
-        if self.rendu_actif() && (line <= 239 || line == self.pre_render_line) {
+        if self.rendu_retarde[2] && (line <= 239 || line == self.pre_render_line) {
             let (lo, hi, at) = (self.pat_lo_latch, self.pat_hi_latch, self.at_latch);
             self.bg.step(dot, lo, hi, at);
         }
@@ -258,6 +258,9 @@ mod tests {
         }
         assert!(m.acces > 0); // fetchs de fond pendant les points 1-50
         ppu.regs.mask = 0x00; // rendu coupe en (100, 50)
+        for _ in 0..3 {
+            ppu.tick(&mut m); // le pipeline du fond s'arrete 3 points plus tard
+        }
         let (acces, v) = (m.acces, ppu.regs.v);
         while ppu.position() != (100, 340) {
             ppu.tick(&mut m);

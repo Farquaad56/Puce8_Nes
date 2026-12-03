@@ -74,8 +74,9 @@ pub struct Ppu {
     pub lines: u16,
     /// Saut du point impair a la fin d'une image impaire (NTSC uniquement).
     pub odd_skip: bool,
-    /// Rendu actif aux 2 points precedents : le saut voit une ecriture de $2001 avec retard.
-    rendu_retarde: [bool; 2],
+    /// Rendu actif apres chacun des 3 derniers points : le pipeline du fond et le saut
+    /// du point impair voient une ecriture de $2001 avec retard.
+    rendu_retarde: [bool; 3],
 }
 
 impl Default for Ppu {
@@ -120,7 +121,7 @@ impl Ppu {
             pre_render_line: region.pre_render_line() as u16,
             lines: region.scanlines() as u16,
             odd_skip: region.odd_frame_skip(),
-            rendu_retarde: [false; 2],
+            rendu_retarde: [false; 3],
         }
     }
 
@@ -161,13 +162,17 @@ impl Ppu {
         self.bg_fetch(mapper); // E18b : fetchs de fond du point courant (si rendu actif)
         self.sprite_eval_dot(); // E20a2 : evaluation des sprites (ligne suivante)
         self.sprite_fetch_dot(mapper); // E21a2 : fetchs des sprites (points 257-320)
-        self.rendu_retarde = [self.regs.mask & 0x18 != 0, self.rendu_retarde[0]];
+        self.rendu_retarde = [
+            self.regs.mask & 0x18 != 0,
+            self.rendu_retarde[0],
+            self.rendu_retarde[1],
+        ];
     }
 
     /// Fetchs de fond au point pres (E18b) : declenches si le rendu est actif
-    /// (`mask & 0x18 != 0`) sur les lignes visibles (0-239) et pre-render.
+    /// (`mask & 0x18 != 0`, vu 3 points plus tard) sur les lignes visibles (0-239) et pre-render.
     fn bg_fetch(&mut self, mapper: &mut dyn Mapper) {
-        if self.regs.mask & 0x18 == 0 || !(self.line <= 239 || self.line == self.pre_render_line) {
+        if !self.rendu_retarde[2] || !(self.line <= 239 || self.line == self.pre_render_line) {
             return; // rendu inactive ou ligne inactive -> aucun acces memoire PPU
         }
         let line = self.line;
@@ -965,6 +970,7 @@ mod tests {
         ppu.line = 5; // ligne visible
         ppu.point = 0;
         ppu.regs.mask = 0x18; // rendu actif
+        ppu.rendu_retarde = [true; 3]; // deja actif aux points precedents
         let mut espion = Espion { addrs: Vec::new() };
 
         // Un tick par point : associe les adresses notifiees au point atteint.
@@ -1045,6 +1051,23 @@ mod tests {
 #[cfg(test)]
 mod tests_2002_sprites {
     use super::*;
+
+    #[test]
+    fn pipeline_fond_voit_2001_en_retard() {
+        let bus = crate::bus::Bus::for_test_with_prg(&[0xEA]);
+        let mut mapper = bus.mapper;
+        let mut ppu = Ppu::new();
+        ppu.line = 10;
+        ppu.point = 20;
+        ppu.bg.pat_lo = 1;
+        ppu.regs.mask = 0x08;
+        for _ in 0..3 {
+            ppu.tick(mapper.as_mut());
+        }
+        assert_eq!(ppu.bg.pat_lo, 1);
+        ppu.tick(mapper.as_mut());
+        assert_eq!(ppu.bg.pat_lo, 2);
+    }
 
     #[test]
     fn saut_impair_voit_2001_en_retard() {

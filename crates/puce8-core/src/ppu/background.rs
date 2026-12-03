@@ -51,7 +51,7 @@ impl BgShifters {
     /// Decale les 4 registres de 1 bit vers la gauche.
     pub fn shift(&mut self) {
         self.pat_lo <<= 1;
-        self.pat_hi <<= 1;
+        self.pat_hi = (self.pat_hi << 1) | 1; // un 1 entre dans le plan haut
         self.at_lo <<= 1;
         self.at_hi <<= 1;
     }
@@ -131,6 +131,15 @@ mod tests {
     fn copy_y_bits() {
         assert_eq!(copy_y(0x041F, 0x7BE0), 0x7FFF);
         assert_eq!(copy_y(0x7FFF, 0x0000), 0x041F);
+    }
+
+    #[test]
+    fn decalage_entre_des_uns_dans_le_plan_haut() {
+        let mut s = BgShifters::default();
+        for _ in 0..8 {
+            s.shift();
+        }
+        assert_eq!((s.pat_lo, s.pat_hi), (0x0000, 0x00FF));
     }
 
     #[test]
