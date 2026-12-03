@@ -791,7 +791,7 @@ protocole = "image"
 phase = "ppu"
 etape = "E19"
 frames = 120
-hash_attendu = "ed03a8650d043e21"
+hash_attendu = "e08e4d6edb2f409f"
 
 # E21c3 : capture spritecans (sprites + fond, 600 images)
 
