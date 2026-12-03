@@ -28,6 +28,10 @@ pub struct Bus {
     pub dmc_dma: DmcDma,
     /// E33b1 : l'OAM DMA saute un cycle (son get a ete pris par la DMC).
     oam_pause: bool,
+    /// Adresse de la lecture CPU suspendue par la DMA (None : pas de relecture).
+    pub halted_addr: Option<u16>,
+    /// Le cycle precedent a relu un port manette : des lectures contigues ne l'avancent qu'une fois.
+    relecture_manette: bool,
     /// Manettes standard $4016/$4017 (E24a2).
     pub controller: Controller,
     /// Valeur ecrite en $4016, pas encore vue par les manettes (attend un cycle get).
@@ -54,6 +58,8 @@ impl Bus {
             oam_pause: false,
             controller: Controller::new(),
             strobe_pending: None,
+            halted_addr: None,
+            relecture_manette: false,
             apu: Apu::new(),
         }
     }
@@ -77,6 +83,17 @@ impl Bus {
     /// l'OAM DMA allait lire, l'OAM saute ce get et le put qui suit (2 cycles par octet DMC).
     pub fn dma_tick(&mut self) {
         let dmc_get = matches!(self.dmc_dma, DmcDma::Get(_));
+        let oam_acces = !dmc_get
+            && !self.oam_pause
+            && matches!(self.dma, OamDma::Get { .. } | OamDma::Put { .. });
+        if dmc_get {
+            self.conflit_apu();
+        }
+        if dmc_get || oam_acces {
+            self.relecture_manette = false;
+        } else {
+            self.relire_adresse_cpu(); // arret, factice, alignement
+        }
         self.dmc_dma_tick();
         if dmc_get && matches!(self.dma, OamDma::Get { .. }) {
             self.oam_pause = true;
@@ -87,6 +104,34 @@ impl Bus {
             return;
         }
         self.oam_dma_tick();
+    }
+
+    /// Cycle de DMA sans acces propre : le bus relit l'adresse du CPU, avec ses effets de bord.
+    fn relire_adresse_cpu(&mut self) {
+        let Some(a) = self.halted_addr else { return };
+        let manette = a == 0x4016 || a == 0x4017;
+        if !(manette && self.relecture_manette) {
+            let _ = self.read(a);
+        }
+        self.relecture_manette = manette;
+    }
+
+    /// Get DMC pendant que le CPU est arrete sur $4000-$401F : les registres APU restent actifs
+    /// et repondent aussi a l'adresse de l'echantillon (5 bits bas).
+    fn conflit_apu(&mut self) {
+        let DmcDma::Get(a) = self.dmc_dma else { return };
+        if !matches!(self.halted_addr, Some(0x4000..=0x401F)) {
+            return;
+        }
+        match a & 0x1F {
+            0x15 => {
+                let _ = self.apu.read_status();
+            }
+            r @ (0x16 | 0x17) if !self.relecture_manette => {
+                let _ = self.controller.read(usize::from(r & 1), self.open_bus);
+            }
+            _ => {}
+        }
     }
 
     /// Un cycle de la DMC DMA : arret -> factice -> [alignement] -> get.
@@ -450,6 +495,22 @@ mod tests {
         bus.write(0x4014, 2);
         assert!(!bus.dma_halts_cpu(false)); // pas de lecture CPU -> la DMA ne prend pas le cycle
         assert!(bus.dma_halts_cpu(true)); // lecture CPU -> la DMA prend le cycle
+    }
+
+    #[test]
+    fn dma_relit_l_adresse_du_cpu() {
+        let mut bus = Bus::for_test_with_prg(&[0xEA]);
+        bus.apu.write_register(0x4017, 0x00);
+        for _ in 0..30000 {
+            bus.apu.tick(); // pose le drapeau d'IRQ de trame
+        }
+        bus.dmc_dma = DmcDma::Requested(0xC000);
+        bus.halted_addr = Some(0x4015);
+        bus.dma_tick(); // cycle d'arret : relit 4015
+        for _ in 0..2 {
+            bus.apu.tick();
+        }
+        assert_eq!(bus.peek(0x4015) & 0x40, 0);
     }
 
     #[test]

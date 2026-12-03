@@ -38,6 +38,7 @@ impl Nes {
     /// Un cycle CPU : soit la DMA le vole, soit le CPU l'execute. Vrai si le CPU a joue.
     fn cpu_or_dma_tick(&mut self) -> bool {
         if self.bus.dma_halts_cpu(self.cpu.next_access_is_read()) {
+            self.bus.halted_addr = self.cpu.adresse_lue();
             self.bus.dma_tick();
             false
         } else {

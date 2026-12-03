@@ -33,7 +33,29 @@ use micro_op::{Flow, MicroOp};
 use operations::Operation;
 use ported_steps::{ported_steps, INTERRUPT_SEQ, RESET_SEQ};
 
+/// Bus factice : note la premiere adresse lue, sans aucun effet.
+#[derive(Default)]
+struct Espion(Option<u16>);
+
+impl CpuBus for Espion {
+    fn read(&mut self, addr: u16) -> u8 {
+        self.0.get_or_insert(addr);
+        0
+    }
+    fn write(&mut self, _addr: u16, _value: u8) {}
+    fn peek(&self, _addr: u16) -> u8 {
+        0
+    }
+    fn nmi_line(&self) -> bool {
+        false
+    }
+    fn irq_line(&self) -> bool {
+        false
+    }
+}
+
 /// Processeur 6502 : sequenceur cycle-exact (1 tick = 1 cycle = 1 acces bus).
+#[derive(Clone)]
 pub struct Cpu {
     pub a: u8,
     pub x: u8,
@@ -175,6 +197,14 @@ impl Cpu {
         } else {
             !self.steps[self.idx].is_write()
         }
+    }
+
+    /// Adresse que le prochain cycle va lire : celle que la DMA relit pendant que le CPU est
+    /// arrete. Obtenue en jouant ce cycle sur une copie du CPU.
+    pub fn adresse_lue(&self) -> Option<u16> {
+        let mut espion = Espion::default();
+        self.clone().tick_access(&mut espion);
+        espion.0
     }
 
     /// Debut de sequence NMI/IRQ (E12a) : 1er cycle = R*(PC), a la place de la lecture
