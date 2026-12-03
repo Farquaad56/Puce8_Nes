@@ -41,10 +41,9 @@ impl FrameCounter {
         self.reset_delay = if cycle_pair { 4 } else { 3 };
     }
 
-    fn set_irq(&mut self) {
-        if !self.inhibit {
-            self.irq = true;
-        }
+    /// Ligne IRQ : le drapeau peut etre visible 2 cycles meme inhibe, sans lever d'IRQ.
+    pub fn irq_line(&self) -> bool {
+        self.irq && !self.inhibit
     }
 
     /// Un cycle CPU.
@@ -68,14 +67,14 @@ impl FrameCounter {
                 ev.quarter = true;
                 ev.half = true;
             }
-            (false, 29828) => self.set_irq(),
+            (false, 29828) => self.irq = true,
             (false, 29829) => {
                 ev.quarter = true;
                 ev.half = true;
-                self.set_irq();
+                self.irq = true;
             }
             (false, 29830) => {
-                self.set_irq();
+                self.irq = !self.inhibit; // inhibe : le drapeau retombe
                 self.cycle = 0;
             }
             (true, 37281) => {
@@ -130,6 +129,18 @@ mod tests {
         fc.write(0x40, true); // I = 1 : efface tout de suite
         assert!(!fc.irq);
         jouer(&mut fc, 70_000);
+        assert!(!fc.irq);
+    }
+
+    #[test]
+    fn inhibe_drapeau_visible_2_cycles() {
+        let mut fc = FrameCounter::new();
+        fc.inhibit = true;
+        jouer(&mut fc, 29828);
+        assert!(fc.irq && !fc.irq_line());
+        jouer(&mut fc, 1);
+        assert!(fc.irq && !fc.irq_line());
+        jouer(&mut fc, 1);
         assert!(!fc.irq);
     }
 

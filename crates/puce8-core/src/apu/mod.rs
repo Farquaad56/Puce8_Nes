@@ -213,7 +213,7 @@ impl Apu {
 
     /// Ligne IRQ de l'APU (niveau) : IRQ de trame ou IRQ du DMC.
     pub fn irq_line(&self) -> bool {
-        self.frame.irq || self.dmc.irq
+        self.frame.irq_line() || self.dmc.irq
     }
 
     /// Adresse demandee par le lecteur du DMC (buffer vide), pour la DMC DMA du bus (E33b1).
