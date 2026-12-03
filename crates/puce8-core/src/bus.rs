@@ -86,9 +86,6 @@ impl Bus {
         let oam_acces = !dmc_get
             && !self.oam_pause
             && matches!(self.dma, OamDma::Get { .. } | OamDma::Put { .. });
-        if dmc_get {
-            self.conflit_apu();
-        }
         if dmc_get || oam_acces {
             self.relecture_manette = false;
         } else {
@@ -116,22 +113,35 @@ impl Bus {
         self.relecture_manette = manette;
     }
 
-    /// Get DMC pendant que le CPU est arrete sur $4000-$401F : les registres APU restent actifs
-    /// et repondent aussi a l'adresse de l'echantillon (5 bits bas).
-    fn conflit_apu(&mut self) {
-        let DmcDma::Get(a) = self.dmc_dma else { return };
+    /// Lecture par une DMA (get DMC ou OAM) pendant que le CPU est arrete sur $4000-$401F : les
+    /// registres APU restent actifs, avec des miroirs tous les $20 octets sur tout l'espace.
+    fn conflit_apu(&mut self, a: u16) {
         if !matches!(self.halted_addr, Some(0x4000..=0x401F)) {
             return;
         }
         match a & 0x1F {
             0x15 => {
-                let _ = self.apu.read_status();
+                let v = (self.open_bus & 0x20) | self.apu.read_status();
+                let externe = a < 0x4000 || (a >= 0x4020 && self.mapper.cpu_peek(a).is_some());
+                if !externe {
+                    self.open_bus = v; // aucune memoire ne repond a cette adresse
+                }
             }
             r @ (0x16 | 0x17) if !self.relecture_manette => {
-                let _ = self.controller.read(usize::from(r & 1), self.open_bus);
+                self.open_bus = self.controller.read(usize::from(r & 1), self.open_bus);
             }
             _ => {}
         }
+    }
+
+    /// Lecture d'un octet par la DMA : memoire, puis conflit eventuel avec les registres APU.
+    /// Sans CPU arrete sur $4000-$401F, ces registres ne repondent pas (open bus).
+    fn lecture_dma(&mut self, a: u16) -> u8 {
+        if !(0x4000..=0x401F).contains(&a) {
+            let _ = self.read(a);
+        }
+        self.conflit_apu(a);
+        self.open_bus
     }
 
     /// Un cycle de la DMC DMA : arret -> factice -> [alignement] -> get.
@@ -150,6 +160,7 @@ impl Bus {
             DmcDma::Align(a) => DmcDma::Get(a),
             DmcDma::Get(a) => {
                 let v = self.read(a);
+                self.conflit_apu(a); // le CPU voit le bus apres conflit, le DMC garde l'octet
                 self.apu.dmc_dma_complete(v);
                 DmcDma::Idle
             }
@@ -194,19 +205,12 @@ impl Bus {
             // Cycle d'alignement. SIMPLIFICATION: aucun acces bus (revu en E36).
             OamDma::Align(p) => OamDma::Get { page: p, i: 0 },
             OamDma::Get { page, i } => {
-                let a = u16::from(page) << 8 | u16::from(i);
-                // Les registres APU ne repondent que si le CPU est arrete sur $4000-$401F.
-                let v = if (0x4000..=0x401F).contains(&a)
-                    && !matches!(self.halted_addr, Some(0x4000..=0x401F))
-                {
-                    self.open_bus
-                } else {
-                    self.read(a)
-                };
+                let v = self.lecture_dma(u16::from(page) << 8 | u16::from(i));
                 OamDma::Put { page, i, v }
             }
             OamDma::Put { page, i, v } => {
                 // $2004 : oam[oam_addr] = v ; oam_addr += 1
+                self.open_bus = v; // la valeur ecrite reste sur le bus
                 self.ppu.cpu_write_register(4, v, self.mapper.as_mut());
                 if i == 0xFF {
                     OamDma::Idle
@@ -530,6 +534,16 @@ mod tests {
             bus.dma_tick();
         }
         assert_eq!(bus.ppu.oam[0x15], 0x5A); // pas de lecture de 4015
+    }
+
+    #[test]
+    fn dmc_conflit_avec_la_manette() {
+        let mut bus = Bus::for_test_with_prg(&[0xF6; 0x4000]);
+        bus.dmc_dma = DmcDma::Get(0xC016);
+        bus.halted_addr = Some(0x4000);
+        bus.dma_tick();
+        // Bits hauts : octet de l'echantillon ($F6) ; bits bas : manette 1 (0, rien d'appuye).
+        assert_eq!(bus.open_bus & 0xE1, 0xE0);
     }
 
     #[test]
