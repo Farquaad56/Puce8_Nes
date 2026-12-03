@@ -2,6 +2,7 @@
 // wiki: NROM ; wiki: INES_Mapper_000
 
 pub mod cnrom;
+pub mod discrets;
 pub mod mmc1;
 pub mod mmc3;
 pub mod nrom;
@@ -47,6 +48,13 @@ pub trait Mapper {
     }
     /// Restaure un etat sauvegarde dans la RAM de batterie.
     fn load_battery_ram(&mut self, _data: &[u8]) {}
+}
+
+/// Octet de la banque `banque` (repliee) de `taille` octets (puissance de 2) a `addr`.
+pub(crate) fn lire_banque(rom: &[u8], taille: usize, banque: usize, addr: u16) -> Option<u8> {
+    let n = (rom.len() / taille).max(1);
+    rom.get((banque % n) * taille + (usize::from(addr) & (taille - 1)))
+        .copied()
 }
 
 /// CHR-ROM ou CHR-RAM, reutilisable par tous les mappers.
@@ -108,7 +116,31 @@ pub fn create_mapper(cart: Cartridge) -> Result<Box<dyn Mapper>, RomError> {
         2 => Ok(Box::new(uxrom::Uxrom::new(cart))),
         3 => Ok(Box::new(cnrom::Cnrom::new(cart))),
         4 => Ok(Box::new(mmc3::Mmc3::new(cart))),
+        7 | 11 | 34 | 66 => Ok(Box::new(discrets::Discret::new(cart))),
         n => Err(RomError::Unsupported(format!("mapper {n}"))),
+    }
+}
+
+/// Cartouches synthetiques pour les tests des mappers.
+#[cfg(test)]
+pub(crate) mod essais {
+    use super::Mirroring;
+    use crate::cartridge::Cartridge;
+
+    /// `prg` banques de 8 Ko et `chr` banques de 1 Ko (octet = numero de banque) ; 0 = CHR-RAM.
+    pub fn cart(mapper_id: u16, prg: usize, chr: usize) -> Cartridge {
+        Cartridge {
+            mapper_id,
+            submapper: 0,
+            prg_rom: (0..prg * 8192).map(|i| (i / 8192) as u8).collect(),
+            chr_rom: (0..chr * 1024).map(|i| (i / 1024) as u8).collect(),
+            chr_ram_size: if chr == 0 { 8192 } else { 0 },
+            prg_ram_size: 8192,
+            mirroring: Mirroring::Vertical,
+            has_battery: false,
+            is_nes2: false,
+            tv_system: crate::region::TvSystem::Inconnu,
+        }
     }
 }
 
