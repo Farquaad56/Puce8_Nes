@@ -79,6 +79,10 @@ pub struct Ppu {
     rendu_retarde: [bool; 3],
     /// Seconde ecriture de $2006 pendant le rendu : (points restants, nouvelle valeur de v).
     v_differe: Option<(u8, u16)>,
+    /// Lecture $2007 pendant le rendu : points restants avant que son adressage tombe.
+    ale_2007: Option<u8>,
+    /// Dernier octet d'attribut lu sur le bus PPU.
+    octet_at: u8,
 }
 
 impl Default for Ppu {
@@ -125,6 +129,8 @@ impl Ppu {
             odd_skip: region.odd_frame_skip(),
             rendu_retarde: [false; 3],
             v_differe: None,
+            ale_2007: None,
+            octet_at: 0,
         }
     }
 
@@ -162,6 +168,10 @@ impl Ppu {
             _ => {}
         }
         self.appliquer_v_differe(mapper);
+        self.ale_2007 = match self.ale_2007 {
+            Some(n) if n > 0 => Some(n - 1),
+            _ => None,
+        };
         self.render_dot(); // E18c3 : decalage/rechargement puis pixel
         self.bg_fetch(mapper); // E18b : fetchs de fond du point courant (si rendu actif)
         self.sprite_eval_dot(); // E20a2 : evaluation des sprites (ligne suivante)
@@ -195,6 +205,7 @@ impl Ppu {
                             let at_addr =
                                 0x23C0 | (v & 0x0C00) | ((v >> 4) & 0x38) | ((v >> 2) & 7);
                             let raw = self.read_bg(at_addr, mapper);
+                            self.octet_at = raw;
                             self.at_latch = (raw >> (((v >> 4) & 4) | (v & 2))) & 3;
                         }
                         5 => {
@@ -204,7 +215,12 @@ impl Ppu {
                                 0
                             };
                             let fine_y = (v >> 12) & 7;
-                            let addr = bg_base + u16::from(self.nt_latch) * 16 + fine_y;
+                            let mut addr = bg_base + u16::from(self.nt_latch) * 16 + fine_y;
+                            if self.ale_2007 == Some(0) {
+                                // ALE et lecture en meme temps : le verrou d'adresse garde
+                                // l'octet de donnees precedent a la place de l'octet bas.
+                                addr = (addr & 0x3F00) | u16::from(self.octet_at);
+                            }
                             self.pat_lo_latch = self.read_bg(addr, mapper);
                         }
                         7 => {
@@ -339,6 +355,9 @@ impl Ppu {
     /// 2) les bits definis par la PPU rafraichissent ce registre
     ///    ($2002 : bits 7-5 ; $2004 : 8 bits ; $2007 : 8 bits, ou bits 5-0 pour la palette).
     pub fn cpu_read_register(&mut self, reg: u16, mapper: &mut dyn Mapper) -> u8 {
+        if reg & 0x07 == 7 && self.oam_busy() {
+            self.ale_2007 = Some(5);
+        }
         self.regs.io_latch = self.open_bus.value(self.frame);
         let v_avant = self.regs.v;
         let value = self.read_register_inner(reg, mapper);
@@ -1013,6 +1032,22 @@ mod tests {
         assert_eq!(ppu.regs.v, 0x2F00);
         // coarse X avance au point 8 : octet bas $1A garde, partie haute du nouveau v.
         assert!(espion.addrs.contains(&0x2F1A));
+    }
+
+    #[test]
+    fn lecture_2007_pendant_le_fond_detourne_le_plan_bas() {
+        let mut ppu = Ppu::new();
+        ppu.line = 10;
+        ppu.point = 4;
+        ppu.regs.mask = 0x18;
+        ppu.rendu_retarde = [true; 3];
+        ppu.nt_latch = 0xF0;
+        ppu.octet_at = 0xFF;
+        ppu.ale_2007 = Some(1);
+        let mut espion = Espion { addrs: Vec::new() };
+        ppu.tick(&mut espion);
+        assert!(espion.addrs.contains(&0x0FFF));
+        assert!(!espion.addrs.contains(&0x0F00));
     }
 
     /// E18b : une ligne visible complete -> motif NT, AT, BG lo, BG hi ; 34 fetchs de tuile ;
