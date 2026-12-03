@@ -15,6 +15,10 @@ pub struct SpriteEval {
     pub sprite0_in_range: bool,
     /// Index du sprite lu dans l'OAM primaire (0-63).
     n: u8,
+    /// Octets du sprite en cours deja copies (0 : le prochain octet lu est un Y).
+    copies: u8,
+    /// Le prochain Y evalue est le premier de la ligne : il joue le role du sprite 0.
+    premier: bool,
     /// Octet du sprite (0-3).
     m: u8,
     /// Prochain emplacement libre dans l'OAM secondaire (0-32).
@@ -43,6 +47,8 @@ impl SpriteEval {
             sprite0_in_range: false,
             n: 0,
             m: 0,
+            copies: 0,
+            premier: true,
             sec_idx: 0,
             latch: 0,
             done: false,
@@ -55,6 +61,12 @@ impl SpriteEval {
     pub fn in_range(line: u16, y: u8, height: u16) -> bool {
         let diff = i32::from(line) - i32::from(y);
         diff >= 0 && diff < i32::from(height)
+    }
+
+    /// Adresse OAM de depart de l'evaluation (valeur de $2003 au point 65), alignee ou non.
+    pub fn depart(&mut self, oam_addr: u8) {
+        self.n = oam_addr >> 2;
+        self.m = oam_addr & 3;
     }
 
     /// Un point (1-256) de l'evaluation sur la ligne `line`.
@@ -86,24 +98,43 @@ impl SpriteEval {
             return;
         }
         self.secondary[usize::from(self.sec_idx)] = self.latch;
-        if self.m == 0 {
+        let premier = std::mem::replace(&mut self.premier, false);
+        if self.copies == 0 {
             if Self::in_range(line, self.latch, height) {
-                if self.n == 0 {
+                if premier {
                     self.sprite0_in_range = true;
                 }
                 self.sec_idx += 1;
-                self.m = 1;
+                self.copies = 1;
+                self.avancer(true);
             } else {
                 self.next_sprite();
+                self.m = 0; // realignement
             }
         } else {
             self.sec_idx += 1;
-            self.m += 1;
-            if self.m == 4 {
-                self.m = 0;
+            self.copies += 1;
+            if self.copies < 4 {
+                self.avancer(true);
+            } else {
+                self.copies = 0;
                 self.found += 1;
-                self.next_sprite();
+                // Le 4e octet (X) est lui aussi compare : hors plage, l'adresse se realigne.
+                let dans_la_plage = Self::in_range(line, self.latch, height);
+                self.avancer(dans_la_plage);
             }
+        }
+    }
+
+    /// Octet suivant (avec report sur n) ; sans `garder_m`, l'adresse est ensuite realignee.
+    fn avancer(&mut self, garder_m: bool) {
+        self.m += 1;
+        if self.m == 4 {
+            self.m = 0;
+            self.next_sprite();
+        }
+        if !garder_m {
+            self.m = 0;
         }
     }
 
@@ -164,7 +195,7 @@ impl Ppu {
     }
 
     /// Travail des sprites du point courant, appele par `tick` apres `bg_fetch` (E20a2).
-    /// SIMPLIFICATION: l'evaluation commence toujours au sprite 0 (oam_addr ignore), revu en E36.
+    /// L'evaluation commence a l'adresse $2003 presente au point 65.
     pub(super) fn sprite_eval_dot(&mut self) {
         if self.regs.mask & 0x18 == 0 {
             return; // rendu inactif : ni evaluation, ni remise a zero de oam_addr
@@ -172,6 +203,9 @@ impl Ppu {
         let (line, dot) = (self.line, self.point);
         if line <= 239 && (1..=256).contains(&dot) {
             let height = self.sprite_height();
+            if dot == 65 {
+                self.sprite_eval.depart(self.regs.oam_addr);
+            }
             self.sprite_eval.step(dot, &self.oam, line, height);
             if self.sprite_eval.overflow {
                 self.sprite_overflow = true; // E20b2 : reste pose jusqu'en (pre_render_line, 1)
@@ -262,6 +296,22 @@ mod tests {
         assert_eq!(&e.secondary[4..8], &[45, 9, 9, 9]);
         assert_eq!(&e.secondary[8..12], &[45, 20, 20, 20]);
         assert_eq!(e.secondary[12], 0xFF);
+    }
+
+    #[test]
+    fn depart_non_aligne() {
+        let mut oam = oam_vide();
+        oam[5] = 50; // octet 1 du sprite 1, lu comme un Y
+        oam[6..9].copy_from_slice(&[0x11, 0x22, 0xFF]); // X hors plage : realignement
+        let mut e = SpriteEval::new();
+        for dot in 1..=256 {
+            if dot == 65 {
+                e.depart(5);
+            }
+            e.step(dot, &oam, 50, 8);
+        }
+        assert!(e.sprite0_in_range);
+        assert_eq!(&e.secondary[0..4], &[50, 0x11, 0x22, 0xFF]);
     }
 
     #[test]
