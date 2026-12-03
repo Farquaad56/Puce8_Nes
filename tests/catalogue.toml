@@ -378,6 +378,7 @@ etape = "E21"
 [[rom]]
 chemin = "sprite_hit_tests_2005.10.05/09.timing_basics.nes"
 protocole = "blarggF8"
+frames = 120 # le test ne finit pas en 60 images
 phase = "timing"
 etape = "E36"
 
@@ -414,6 +415,7 @@ etape = "E20"
 [[rom]]
 chemin = "sprite_overflow_tests/3.Timing.nes"
 protocole = "blarggF8"
+frames = 120 # le test ne finit pas en 60 images
 phase = "timing"
 etape = "E36"
 
