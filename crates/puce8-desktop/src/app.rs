@@ -61,7 +61,10 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
             }
             // Eopt2e : region forcee pour la ROM (pal ou ntsc) ; absent = en-tete.
             "--region" => {
-                let v = args.get(i + 1).cloned().ok_or_else(|| "--region attend une valeur")?;
+                let v = args
+                    .get(i + 1)
+                    .cloned()
+                    .ok_or("--region attend une valeur")?;
                 out.region = Some(match v.as_str() {
                     "pal" => Region::Pal,
                     "ntsc" => Region::Ntsc,
@@ -83,8 +86,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
 /// `region` force la region (Eopt2e) ; `None` = detection depuis l'en-tete.
 pub fn load_rom(path: &str, region: Option<Region>) -> Result<Nes, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("impossible de lire {path} : {e}"))?;
-    Nes::from_rom_region(&bytes, region)
-        .map_err(|e| format!("ROM invalide {path} : {e:?}"))
+    Nes::from_rom_region(&bytes, region).map_err(|e| format!("ROM invalide {path} : {e:?}"))
 }
 
 /// Texte de la barre d'etat pour une ROM : nom du fichier + numero de mapper (E23a3).
